@@ -37,6 +37,8 @@ object Prefs {
     val voiceVolume: StateFlow<Float> = _voiceVolume
     private val _theme = MutableStateFlow(ThemeMode.LIGHT)
     val theme: StateFlow<ThemeMode> = _theme
+    private val _batterySaver = MutableStateFlow(true)
+    val batterySaver: StateFlow<Boolean> = _batterySaver
     private val _bubble = MutableStateFlow(true)
     val bubble: StateFlow<Boolean> = _bubble
     private val _voiceOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -62,6 +64,7 @@ object Prefs {
         _voiceVolume.value = sp.getFloat("voice_volume", 0.9f)
         _theme.value = runCatching { ThemeMode.valueOf(sp.getString("theme", "LIGHT")!!) }.getOrDefault(ThemeMode.LIGHT)
         _bubble.value = sp.getBoolean("bubble", true)
+        _batterySaver.value = sp.getBoolean("battery_saver", true)
         _voiceOverrides.value = sp.getStringSet("voice_overrides", emptySet()).orEmpty()
             .mapNotNull { e -> e.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
         _unlockType.value = runCatching { UnlockType.valueOf(sp.getString("unlock_type", "PIN")!!) }.getOrDefault(UnlockType.PIN)
@@ -87,6 +90,7 @@ object Prefs {
     fun setSpeechRate(r: Float) { _speechRate.value = r; sp.edit().putFloat("speech_rate", r).apply() }
     fun setVoiceVolume(v: Float) { _voiceVolume.value = v; sp.edit().putFloat("voice_volume", v).apply() }
     fun setTheme(t: ThemeMode) { _theme.value = t; sp.edit().putString("theme", t.name).apply() }
+    fun setBatterySaver(b: Boolean) { _batterySaver.value = b; sp.edit().putBoolean("battery_saver", b).apply() }
     fun setBubble(b: Boolean) { _bubble.value = b; sp.edit().putBoolean("bubble", b).apply() }
 
     private fun voiceKey(l: AppLanguage, g: VoiceGender) = "${l.code}_${g.name}"

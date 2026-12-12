@@ -50,6 +50,11 @@ object SamState {
     fun setLastCommand(t: String) { _lastCommand.value = t }
     fun setLastReply(t: String) { _lastReply.value = t }
 
+    /** Bumped when SAM starts doing something on screen, so the overlay steps aside at once. */
+    private val _actionTick = MutableStateFlow(0)
+    val actionTick: StateFlow<Int> = _actionTick
+    fun actionStarted() { _actionTick.value++ }
+
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
 

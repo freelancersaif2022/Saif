@@ -66,6 +66,9 @@ object CommandParser {
                 "अनलॉक", "अन लॉक", "लॉक खोलो", "लॉक खोल", "lock kholo", "lock khulo", "lock khol"))
             return Action(Type.UNLOCK, c.t)
 
+        // ---------- messaging apps: open / message / call the Nth chat or a named person ----------
+        ChatParser.parse(raw)?.let { return it }
+
         // ---------- memory ----------
         Regex("^(?:please )?remember(?: that)? (.+)$").find(c.t)?.let { return Action(Type.REMEMBER, it.groupValues[1]) }
         if (c.has("মনে রাখো", "মনে রেখো", "याद रखो", "याद रखना", "mone rakho", "yaad rakho")) {

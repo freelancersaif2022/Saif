@@ -59,10 +59,10 @@ class VoiceGate(private val onVoice: () -> Unit) {
                     val rms = sqrt(sum / n)
                     val zcr = zc.toDouble() / n
                     if (warmup > 0) { noiseFloor = noiseFloor * 0.7 + rms * 0.3; warmup--; continue }
-                    val speechLike = rms > maxOf(noiseFloor * 3.0, 260.0) && zcr in 0.015..0.32
+                    val speechLike = rms > maxOf(noiseFloor * 2.2, 160.0) && zcr in 0.01..0.35
                     if (speechLike) {
                         voiced++
-                        if (voiced >= 5) { // ~100 ms of sustained voice
+                        if (voiced >= 3) { // ~60 ms of sustained voice
                             running = false
                             main.post(onVoice)
                             break

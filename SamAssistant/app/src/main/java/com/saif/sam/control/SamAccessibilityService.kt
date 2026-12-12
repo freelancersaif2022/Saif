@@ -272,6 +272,138 @@ class SamAccessibilityService : AccessibilityService() {
         return true
     }
 
+    // ---------------- messaging apps: open / message / call a chat ----------------
+
+    enum class ChatMode { OPEN, SEND, CALL, VIDEO }
+
+    private fun screenRect(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
+
+    /** Rows of the chat list, top to bottom (WhatsApp by id, every other app by list structure). */
+    private fun chatRows(root: AccessibilityNodeInfo, pkg: String): List<AccessibilityNodeInfo> {
+        val (w, h) = screen()
+        if (pkg.startsWith("com.whatsapp")) {
+            val names = root.findAccessibilityNodeInfosByViewId("$pkg:id/conversations_row_contact_name")
+                .ifEmpty { root.findAccessibilityNodeInfosByViewId("$pkg:id/contact_row_container") }
+                .filter { it.isVisibleToUser }
+            if (names.isNotEmpty()) return names.sortedBy { screenRect(it).top }
+        }
+        val lists = allNodes(root).filter { n ->
+            n.isVisibleToUser && n.isScrollable && screenRect(n).let { r -> r.width() > w * 0.6f && r.height() > h * 0.3f }
+        }
+        val list = lists.maxByOrNull { screenRect(it).let { r -> r.width() * r.height() } } ?: return emptyList()
+        val skip = listOf("archived", "archive", "search", "stories", "story", "requests", "notes", "your note", "ask meta",
+            "আর্কাইভ", "সার্চ", "স্টোরি", "आर्काइव", "खोज", "स्टोरी", "new chat", "communities", "broadcast")
+        val rows = (0 until list.childCount).mapNotNull { list.getChild(it) }.filter { c ->
+            if (!c.isVisibleToUser) return@filter false
+            val r = screenRect(c)
+            val text = allNodes(c).joinToString(" ") { ((it.text ?: "").toString() + " " + (it.contentDescription ?: "")) }.lowercase()
+            r.height() in (h * 0.045f).toInt()..(h * 0.22f).toInt() && r.width() > w * 0.6f &&
+                !c.isScrollable && text.isNotBlank() && skip.none { text.trim().startsWith(it) || text.contains("$it ") && text.length < 30 }
+        }
+        return rows.sortedBy { screenRect(it).top }
+    }
+
+    private fun messageBox(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val (_, h) = screen()
+        return allNodes(root).filter { it.isEditable && it.isVisibleToUser && screenRect(it).top > h * 0.55f }
+            .maxByOrNull { screenRect(it).top }
+    }
+
+    private fun sendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
+        root.findAccessibilityNodeInfosByViewId("$pkg:id/send").firstOrNull { it.isVisibleToUser }?.let { return it }
+        val nodes = allNodes(root).filter { it.isVisibleToUser }
+        val words = setOf("send", "send message", "পাঠান", "পাঠাও", "भेजें", "भेजो")
+        return nodes.firstOrNull { n -> nodeText(n).lowercase() in words }
+            ?: nodes.firstOrNull { n -> nodeText(n).lowercase().startsWith("send") && !nodeText(n).lowercase().contains("like") }
+    }
+
+    private fun callButton(root: AccessibilityNodeInfo, video: Boolean): AccessibilityNodeInfo? {
+        val nodes = allNodes(root).filter { it.isVisibleToUser }
+        val (_, h) = screen()
+        val top = nodes.filter { screenRect(it).top < h * 0.2f } // call buttons live in the chat's top bar
+        val words = if (video) listOf("video call", "start a video call", "ভিডিও কল", "वीडियो कॉल", "video")
+        else listOf("voice call", "audio call", "start a voice call", "start an audio call", "call", "ভয়েস কল", "অডিও কল", "কল", "वॉइस कॉल", "ऑडियो कॉल", "कॉल")
+        for (wd in words) top.firstOrNull { n -> val t = nodeText(n).lowercase(); t == wd || (t.contains(wd) && (video || !t.contains("video"))) }?.let { return it }
+        return null
+    }
+
+    /**
+     * Opens a messaging app's chat by position (1 = top) or by person name, then optionally types and
+     * sends a message or starts a voice / video call. Works step by step as the screens appear.
+     */
+    fun chatFlow(pkg: String, position: Int, name: String, text: String, mode: ChatMode, onDone: (Boolean) -> Unit = {}) {
+        var stage = if (name.isNotBlank()) 10 else 0
+        var stageAt = System.currentTimeMillis()
+        fun next(s: Int) { stage = s; stageAt = System.currentTimeMillis() }
+        addTask(Task("chat", setOf(pkg), 30_000, onTimeout = { onDone(false) }) { root ->
+            val since = System.currentTimeMillis() - stageAt
+            when (stage) {
+                // --- pick the Nth chat in the list ---
+                0 -> {
+                    if (since < 700) return@Task false // let the app finish opening
+                    val rows = chatRows(root, pkg)
+                    val idx = (position.coerceAtLeast(1)) - 1
+                    if (rows.size > idx) { clickNode(rows[idx]); next(1) }
+                    false
+                }
+                // --- find a person by name with the app's search ---
+                10 -> {
+                    if (since < 700) return@Task false
+                    val field = allNodes(root).firstOrNull { it.isEditable && it.isVisibleToUser && screenRect(it).top < screen().second * 0.4f }
+                    if (field == null) {
+                        findByText(root, listOf("search", "সার্চ", "খুঁজুন", "खोजें", "सर्च"))?.let { clickNode(it) }
+                    } else {
+                        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name) })
+                        next(11)
+                    }
+                    false
+                }
+                11 -> {
+                    if (since < 1300) return@Task false // wait for search results
+                    val (_, h) = screen()
+                    val match = allNodes(root).firstOrNull { n ->
+                        n.isVisibleToUser && screenRect(n).top > h * 0.12f && !n.isEditable &&
+                            nodeText(n).lowercase().contains(name.lowercase().split(' ').first())
+                    }
+                    val target = match ?: chatRows(root, pkg).firstOrNull()
+                    if (target != null) { clickNode(target); next(1) }
+                    false
+                }
+                // --- inside the chat ---
+                1 -> {
+                    if (since < 600) return@Task false
+                    when (mode) {
+                        ChatMode.OPEN -> { onDone(true); true }
+                        ChatMode.SEND -> {
+                            val box = messageBox(root) ?: return@Task false
+                            box.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+                            next(2); false
+                        }
+                        ChatMode.CALL, ChatMode.VIDEO -> {
+                            val btn = callButton(root, mode == ChatMode.VIDEO) ?: return@Task false
+                            clickNode(btn); next(3); false
+                        }
+                    }
+                }
+                2 -> {
+                    if (since < 350) return@Task false
+                    val send = sendButton(root, pkg) ?: return@Task false
+                    clickNode(send); onDone(true); true
+                }
+                // WhatsApp asks "Start voice call?" — confirm it.
+                3 -> {
+                    val confirm = findByText(root, listOf("call", "voice call", "video call", "কল করুন", "कॉल करें", "start call"), exact = true)
+                    if (confirm != null && since > 400) { clickNode(confirm); onDone(true); return@Task true }
+                    if (since > 3_000) { onDone(true); return@Task true }
+                    false
+                }
+                else -> true
+            }
+        })
+    }
+
     /** Presses the shutter in the camera app. */
     fun cameraShutter() {
         addTask(Task("shutter", null, 10_000) { root ->

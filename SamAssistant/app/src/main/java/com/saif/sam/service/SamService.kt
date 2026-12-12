@@ -89,7 +89,13 @@ class SamService : Service(), VoiceInput.Listener {
         gate = VoiceGate { onGateVoice() }
         assistant = Assistant(this)
         overlay = OverlayManager(this, onBubbleTap = { main.post { wake("") } }, onPanelClose = { main.post { goToSleep() } })
-        output = VoiceOutput(this) { main.post { if (started && mode == Mode.SLEEP) listenForWake() } }
+        output = VoiceOutput(this) {
+            main.post { if (started && mode == Mode.SLEEP) listenForWake() }
+            analyzeVoicesInBackground()
+        }
+        ContextCompat.registerReceiver(this, screenReceiver, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sam:listening").apply { setReferenceCounted(false) }
 
@@ -101,7 +107,17 @@ class SamService : Service(), VoiceInput.Listener {
             }
         }
         scope.launch { SamState.appForeground.collect { fg -> if (fg) overlay.hidePanel() } }
+        scope.launch { SamState.actionTick.drop(1).collect { overlay.hidePanel() } }
         refreshBiasing()
+    }
+
+    /** Screen turned on/off: switch between always-listening and battery-saver listening. */
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { main.post { if (started && mode == Mode.SLEEP) { input.stop(); listenForWake() } } }
+    }
+
+    private fun analyzeVoicesInBackground() {
+        Thread({ runCatching { output.analyzeVoices() } }, "sam-voice-analysis").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
     }
 
     /** Teach the recognizer the words you're likely to say: app names + SAM's command vocabulary. */
@@ -148,6 +164,7 @@ class SamService : Service(), VoiceInput.Listener {
 
     override fun onDestroy() {
         started = false
+        runCatching { unregisterReceiver(screenReceiver) }
         main.removeCallbacksAndMessages(null)
         gate.stop()
         input.destroy()
@@ -183,8 +200,15 @@ class SamService : Service(), VoiceInput.Listener {
         SamState.setRms(0f)
         overlay.hidePanel()
         wakeCheckActive = false
-        // Battery saver: listen locally for a human voice first; only then run speech recognition.
-        if (!gate.start()) { wakeCheckActive = true; input.start(Prefs.language.value, longForm = false) }
+        val screenOn = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        if (screenOn || !Prefs.batterySaver.value) {
+            // Screen on: always listening for "Hey Sam" (most reliable, catches it every time).
+            wakeCheckActive = true
+            input.start(Prefs.language.value, longForm = false)
+        } else {
+            // Screen off: battery saver — wait for a human voice first, then recognise.
+            if (!gate.start()) { wakeCheckActive = true; input.start(Prefs.language.value, longForm = false) }
+        }
     }
 
     private fun onGateVoice() {
@@ -214,6 +238,7 @@ class SamService : Service(), VoiceInput.Listener {
         mode = Mode.BUSY
         vibrate()
         if (!SamState.appForeground.value) overlay.showPanel()
+        if (Prefs.provider.value == com.saif.sam.core.AiProvider.OPENROUTER) com.saif.sam.brain.OpenRouterBrain.prewarm()
         if (remainder.isNotBlank()) { process(remainder); return }
         SamState.setStatus(AssistantStatus.WAKING)
         SamState.setPartial("")
@@ -263,7 +288,7 @@ class SamService : Service(), VoiceInput.Listener {
             main.post {
                 abandonFocus()
                 // Short gap so the recognizer doesn't catch the tail of SAM's own voice.
-                main.postDelayed({ if (started) then() }, 200)
+                main.postDelayed({ if (started) then() }, 120)
             }
         }
     }
@@ -311,7 +336,7 @@ class SamService : Service(), VoiceInput.Listener {
             Mode.SLEEP -> {
                 val rest = WakeWord.detect(text)
                 main.removeCallbacks(partialWake)
-                if (rest != null) { pendingWakeRest = rest; main.postDelayed(partialWake, 650) }
+                if (rest != null) { pendingWakeRest = rest; main.postDelayed(partialWake, 450) }
             }
             Mode.BUSY -> Unit
         }

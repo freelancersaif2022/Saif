@@ -122,6 +122,7 @@ class Assistant(private val ctx: Context) {
             Type.VOICE_MALE -> { device.applyVoiceGender(VoiceGender.MALE); return Response(Phrases.get("voice_m", lang), lang, Mood.HAPPY) }
             else -> Unit
         }
+        SamState.actionStarted()
         val outcome = withContext(Dispatchers.Main) { device.execute(contextualize(a), lang, mood) }
         // Learning: remember how this phrase maps to an action so next time it's instant and offline.
         if (learnedFrom != null && outcome.success) MemoryStore.learn(learnedFrom, a.toJson())

@@ -12,9 +12,13 @@ import com.saif.sam.core.AppLanguage
 import com.saif.sam.core.Mood
 import com.saif.sam.core.Prefs
 import com.saif.sam.core.VoiceGender
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Human-like speech:
@@ -23,6 +27,12 @@ import java.util.concurrent.ConcurrentHashMap
  *  - plays loud and clear: media stream + loudness boost + temporary volume lift (restored afterwards)
  */
 class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
+    private val appCtx = context.applicationContext
+    /** Measured pitch (Hz) of each installed voice: the reliable way to tell a girl voice from a boy voice. */
+    private val pitchStore = appCtx.getSharedPreferences("sam_voice_pitch", Context.MODE_PRIVATE)
+    private val synthWaits = ConcurrentHashMap<String, CountDownLatch>()
+    private val analyzing = AtomicBoolean(false)
+    private val engineLock = Any() // voice switch + request must not interleave between speech and analysis
     private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var tts: TextToSpeech? = null
     @Volatile var ready = false
@@ -50,12 +60,12 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
                     enhancer = LoudnessEnhancer(sessionId).apply { setTargetGain(700); enabled = true }
                 }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { isSpeaking = true }
-                    override fun onDone(utteranceId: String?) { finish(utteranceId) }
+                    override fun onStart(utteranceId: String?) { if (utteranceId?.startsWith("an_") != true) isSpeaking = true }
+                    override fun onDone(utteranceId: String?) { if (!analysisDone(utteranceId)) finish(utteranceId) }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { finish(utteranceId) }
-                    override fun onError(utteranceId: String?, errorCode: Int) { finish(utteranceId) }
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) { finish(utteranceId) }
+                    override fun onError(utteranceId: String?) { if (!analysisDone(utteranceId)) finish(utteranceId) }
+                    override fun onError(utteranceId: String?, errorCode: Int) { if (!analysisDone(utteranceId)) finish(utteranceId) }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) { if (!analysisDone(utteranceId)) finish(utteranceId) }
                 })
                 onReady()
             }
@@ -114,13 +124,73 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
         return s
     }
 
-    /** Returns the voice and whether it truly matches the gender (otherwise pitch is shaped). */
+    private fun analysisDone(id: String?): Boolean {
+        if (id == null || !id.startsWith("an_")) return false
+        synthWaits.remove(id)?.countDown(); return true
+    }
+
+    private fun pitchOf(v: Voice): Float = pitchStore.getFloat(v.name, -1f)
+
+    /** True once every installed voice of this language has been measured. */
+    fun isAnalyzed(lang: AppLanguage) = voicesFor(lang).take(MAX_ANALYZE).all { pitchStore.contains(it.name) }
+
+    /**
+     * Measures each installed voice once (synthesised silently to a file, never played) and stores its pitch.
+     * Female voices sit around 180-260 Hz, male around 85-150 Hz. Run off the main thread.
+     */
+    fun analyzeVoices(langs: List<AppLanguage> = AppLanguage.entries) {
+        val engine = tts ?: return
+        if (!ready || !analyzing.compareAndSet(false, true)) return
+        try {
+            for (lang in langs) for (v in voicesFor(lang).take(MAX_ANALYZE)) {
+                if (pitchStore.contains(v.name) || isSpeaking) continue
+                val f = File(appCtx.cacheDir, "vp_${v.name.hashCode()}.wav")
+                val id = "an_" + UUID.randomUUID()
+                val latch = CountDownLatch(1); synthWaits[id] = latch
+                val queued = synchronized(engineLock) {
+                    if (isSpeaking) false else {
+                        engine.voice = v; engine.setPitch(1f); engine.setSpeechRate(1f)
+                        engine.synthesizeToFile(analysisSample(lang), Bundle(), f, id) == TextToSpeech.SUCCESS
+                    }
+                }
+                if (!queued) { synthWaits.remove(id); continue }
+                latch.await(8, TimeUnit.SECONDS)
+                val hz = runCatching { PitchMeter.medianPitch(f) }.getOrDefault(-1f)
+                f.delete()
+                if (hz > 0) pitchStore.edit().putFloat(v.name, hz).apply()
+            }
+        } finally { analyzing.set(false) }
+    }
+
+    private fun analysisSample(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Hello, how are you doing today? I am ready to help you."
+        AppLanguage.BENGALI -> "হ্যালো, তুমি কেমন আছো? আমি তোমাকে সাহায্য করতে প্রস্তুত।"
+        AppLanguage.HINDI -> "नमस्ते, आप कैसे हैं? मैं आपकी मदद के लिए तैयार हूँ।"
+    }
+
+    /**
+     * Exactly one girl voice and one boy voice per language, always the same ones.
+     * Returns the voice and whether it is truly that gender (otherwise pitch is shaped).
+     */
     fun pickVoice(lang: AppLanguage, gender: VoiceGender): Pair<Voice?, Boolean> {
         val candidates = voicesFor(lang)
-        Prefs.voiceOverride(lang, gender)?.let { name -> candidates.firstOrNull { it.name == name }?.let { return it to true } }
-        val matching = candidates.filter { genderGuess(it) == gender }
-        return if (matching.isNotEmpty()) matching.maxBy { score(it, lang) } to true
-        else candidates.maxByOrNull { score(it, lang) } to false
+        if (candidates.isEmpty()) return null to false
+        val measured = candidates.filter { pitchOf(it) > 0 }
+        val female = measured.filter { pitchOf(it) >= GENDER_SPLIT_HZ }
+        val male = measured.filter { pitchOf(it) < GENDER_SPLIT_HZ }
+        val stable = compareByDescending<Voice> { score(it, lang) }.thenBy { it.name }
+        when (gender) {
+            VoiceGender.FEMALE -> female.sortedWith(stable).firstOrNull()?.let { return it to true }
+            VoiceGender.MALE -> male.sortedWith(stable).firstOrNull()?.let { return it to true }
+        }
+        if (measured.isNotEmpty()) {
+            // Only one gender installed for this language: shape the closest voice's pitch instead.
+            val v = if (gender == VoiceGender.MALE) measured.minBy { pitchOf(it) } else measured.maxBy { pitchOf(it) }
+            return v to false
+        }
+        // Not measured yet (first minute after install): best guess from the voice name.
+        val guess = candidates.filter { genderGuess(it) == gender }.sortedWith(stable).firstOrNull()
+        return if (guess != null) guess to true else candidates.sortedWith(stable).first() to false
     }
 
     fun clearVoiceCache() { /* selection is recomputed per utterance (cheap) */ }
@@ -161,9 +231,12 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
         }
     }
 
-    private fun speakInternal(text: String, lang: AppLanguage, mood: Mood, forced: Voice?, onDone: () -> Unit) {
+    private fun speakInternal(text: String, lang: AppLanguage, mood: Mood, forced: Voice?, onDone: () -> Unit) =
+        synchronized(engineLock) { isSpeaking = true; speakLocked(text, lang, mood, forced, onDone) }
+
+    private fun speakLocked(text: String, lang: AppLanguage, mood: Mood, forced: Voice?, onDone: () -> Unit) {
         val engine = tts
-        if (engine == null || !ready || text.isBlank()) { onDone(); return }
+        if (engine == null || !ready || text.isBlank()) { isSpeaking = false; onDone(); return }
         val gender = Prefs.gender.value
         val (voice, exact) = if (forced != null) forced to true else pickVoice(lang, gender)
         if (voice != null) engine.voice = voice else engine.language = lang.ttsLocale.takeIf {
@@ -172,8 +245,8 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
 
         val genderPitch = when {
             exact -> 1.0f
-            gender == VoiceGender.MALE -> 0.78f
-            else -> 1.12f
+            gender == VoiceGender.MALE -> 0.72f
+            else -> 1.18f
         }
         engine.setPitch((mood.pitch * genderPitch).coerceIn(0.5f, 2.0f))
         engine.setSpeechRate((mood.rate * Prefs.speechRate.value).coerceIn(0.5f, 2.0f))
@@ -194,6 +267,11 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
                 engine.playSilentUtterance(pause, TextToSpeech.QUEUE_ADD, UUID.randomUUID().toString())
             }
         }
+    }
+
+    companion object {
+        const val GENDER_SPLIT_HZ = 160f
+        const val MAX_ANALYZE = 10
     }
 
     fun stop() {

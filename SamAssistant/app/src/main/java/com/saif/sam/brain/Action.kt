@@ -3,7 +3,7 @@ package com.saif.sam.brain
 import org.json.JSONObject
 
 /** Everything SAM can do on the phone. Serializable so learned phrases can be stored in memory. */
-data class Action(val type: Type, val arg: String = "", val arg2: String = "", val num: Int = -1) {
+data class Action(val type: Type, val arg: String = "", val arg2: String = "", val num: Int = -1, val arg3: String = "") {
 
     enum class Type(val desc: String) {
         OPEN_APP("open an installed app; arg=app name"),
@@ -36,7 +36,10 @@ data class Action(val type: Type, val arg: String = "", val arg2: String = "", v
         CALL("phone call; arg=contact name or number"),
         ANSWER_CALL("answer ringing call"), END_CALL("end/reject call"),
         SMS("send SMS; arg=contact, arg2=message"),
-        WHATSAPP("send WhatsApp message; arg=contact, arg2=message"),
+        WHATSAPP("send WhatsApp message to a phone contact; arg=contact, arg2=message"),
+        CHAT_OPEN("open a chat in a messaging app (WhatsApp, Messenger, Telegram, Instagram...); arg=app name, num=chat position from the top (1=first) or -1, arg3=person name if named instead of a position"),
+        CHAT_SEND("send a message in a messaging app; arg=app name, num=chat position (1=first) or -1, arg3=person name if named, arg2=the message text"),
+        CHAT_CALL("voice or video call from a messaging app chat; arg=app name, num=chat position (1=first) or -1, arg3=person name if named, arg2=\"video\" for video call else empty"),
         ALARM("set alarm; arg=HH:MM 24h"),
         TIMER("start timer; num=seconds"),
         TIME("tell current time"), DATE("tell today's date"), BATTERY("tell battery level"),
@@ -59,13 +62,13 @@ data class Action(val type: Type, val arg: String = "", val arg2: String = "", v
         SETTINGS("open a system settings page; arg=wifi|bluetooth|display|sound|battery|apps|storage|main"),
     }
 
-    fun toJson(): JSONObject = JSONObject().put("type", type.name).put("arg", arg).put("arg2", arg2).put("num", num)
+    fun toJson(): JSONObject = JSONObject().put("type", type.name).put("arg", arg).put("arg2", arg2).put("num", num).put("arg3", arg3)
 
     companion object {
         fun fromJson(o: JSONObject?): Action? {
             if (o == null) return null
             val t = runCatching { Type.valueOf(o.optString("type").uppercase()) }.getOrNull() ?: return null
-            return Action(t, o.optString("arg"), o.optString("arg2"), o.optInt("num", -1))
+            return Action(t, o.optString("arg"), o.optString("arg2"), o.optInt("num", -1), o.optString("arg3"))
         }
 
         fun catalog(): String = Type.entries.joinToString("\n") { "- ${it.name}: ${it.desc}" }

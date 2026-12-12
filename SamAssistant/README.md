@@ -2,7 +2,7 @@
 
 Kotlin + Jetpack Compose. Say **"Hey Sam"** (or **হেই স্যাম** / **हे सैम**) and talk in **English, Bengali or Hindi**.
 
-**APK:** `release/SAM-v2.2.apk` (Android 8.0+, installs over earlier versions)
+**APK:** `release/SAM-v2.3.apk` (Android 8.0+, installs over earlier versions)
 
 ## First-time setup (2 minutes)
 1. Install the APK (allow "Install unknown apps" for your file manager or browser).
@@ -12,6 +12,12 @@ Kotlin + Jetpack Compose. Say **"Hey Sam"** (or **হেই স্যাম** / 
 3. **Settings › AI brain**: paste your Anthropic API key (SAM uses Claude Haiku 5.5, the fastest model). Phone commands work without it.
 4. Tap the **power** button on the Assistant tab. SAM goes to sleep and waits for "Hey Sam".
 5. For the best voices, install Google *Speech Services* and download the Bengali and Hindi voices (Settings › Text-to-speech) plus the offline speech packs in the Google app.
+
+## New in 2.3
+- Messaging apps by voice: open / message / call (voice or video) the 1st, 2nd, 3rd… chat or a named person in WhatsApp, Messenger, Telegram, Instagram, imo… in English, Bengali, Hindi, Hinglish and Banglish
+- Exactly one girl and one boy voice per language, picked by measuring each voice's real pitch (fixes boy voice turning into a girl voice in Bengali)
+- "Hey Sam" always heard while the screen is on; battery saver only when the screen is off
+- Faster replies: shorter end-of-speech wait, AI connection pre-opened on wake, no-thinking fast routing on OpenRouter
 
 ## New in 2.2
 - AI brain via OpenRouter (Claude Haiku 5.5): one prepaid key, no identity verification; balance check in Settings

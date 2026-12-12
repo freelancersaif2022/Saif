@@ -137,6 +137,9 @@ class DeviceController(private val ctx: Context) {
                 Type.END_CALL -> endCall(lang, mood)
                 Type.SMS -> sms(a.arg, a.arg2, lang, mood)
                 Type.WHATSAPP -> whatsapp(a.arg, a.arg2, lang, mood)
+                Type.CHAT_OPEN -> chat(a, SamAccessibilityService.ChatMode.OPEN, lang, mood)
+                Type.CHAT_SEND -> chat(a, SamAccessibilityService.ChatMode.SEND, lang, mood)
+                Type.CHAT_CALL -> chat(a, if (a.arg2.contains("video", true)) SamAccessibilityService.ChatMode.VIDEO else SamAccessibilityService.ChatMode.CALL, lang, mood)
 
                 Type.ALARM -> alarm(a.arg, lang, mood)
                 Type.TIMER -> timer(a.num, lang, mood)
@@ -473,6 +476,37 @@ class DeviceController(private val ctx: Context) {
         if (!launch(Intent(Intent.ACTION_VIEW, uri).setPackage(pkg))) return Outcome(Phrases.moody("failed", lang, mood), false)
         a11y()?.whatsappSend()
         return Outcome(Phrases.moody("wa_sent", lang, mood, c.name))
+    }
+
+    // ---------------- messaging app chats ----------------
+
+    private fun chat(a: Action, mode: SamAccessibilityService.ChatMode, lang: AppLanguage, mood: Mood): Outcome {
+        val app = AppFinder.find(ctx, a.arg.ifBlank { "WhatsApp" })
+            ?: return Outcome(Phrases.moody("app_not_found", lang, mood, a.arg), false)
+        val s = a11y() ?: return Outcome(Phrases.moody("need_access", lang, mood), false)
+        val intent = ctx.packageManager.getLaunchIntentForPackage(app.pkg)
+            ?: return Outcome(Phrases.moody("failed", lang, mood), false)
+        // Start from the app's home (chat list), not whatever screen was open last.
+        launch(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        lastOpened = app.pkg; lastOpenedAt = System.currentTimeMillis()
+        MemoryStore.bumpUsage("app:${app.pkg}")
+        s.chatFlow(app.pkg, if (a.num > 0) a.num else 1, a.arg3, a.arg2, mode)
+        val who = a.arg3.ifBlank { chatLabel(a.num, lang) }
+        val key = when (mode) {
+            SamAccessibilityService.ChatMode.OPEN -> "chat_open"
+            SamAccessibilityService.ChatMode.SEND -> "chat_send"
+            else -> "chat_call"
+        }
+        return Outcome(Phrases.moody(key, lang, mood, who, app.label), sleepAfter = mode == SamAccessibilityService.ChatMode.CALL || mode == SamAccessibilityService.ChatMode.VIDEO)
+    }
+
+    private fun chatLabel(n: Int, lang: AppLanguage): String {
+        val i = if (n > 0) n else 1
+        return when (lang) {
+            AppLanguage.ENGLISH -> listOf("first", "second", "third", "fourth", "fifth").getOrElse(i - 1) { "number $i" } + " chat"
+            AppLanguage.BENGALI -> listOf("প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম").getOrElse(i - 1) { "$i নম্বর" } + " চ্যাট"
+            AppLanguage.HINDI -> listOf("पहली", "दूसरी", "तीसरी", "चौथी", "पाँचवीं").getOrElse(i - 1) { "$i नंबर" } + " चैट"
+        }
     }
 
     // ---------------- clock ----------------

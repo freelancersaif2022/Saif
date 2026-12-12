@@ -129,12 +129,6 @@ fun SettingsScreen() {
                 Prefs.setGender(if (it == 0) VoiceGender.FEMALE else VoiceGender.MALE)
             }
             Spacer(Modifier.height(12.dp))
-            if (ttsReady) {
-                VoicePicker(tts, lang, VoiceGender.FEMALE, "Girl voice · ${lang.nativeName}")
-                Spacer(Modifier.height(8.dp))
-                VoicePicker(tts, lang, VoiceGender.MALE, "Boy voice · ${lang.nativeName}")
-            } else Text("Loading voices…", color = p.textDim, fontSize = 13.sp)
-            Spacer(Modifier.height(12.dp))
             SliderRow("Voice volume", "${(volume * 100).toInt()}%", volume, 0.4f..1f) { Prefs.setVoiceVolume(it) }
             SliderRow("Speaking speed", "${"%.1f".format(rate)}x", rate, 0.6f..1.6f) { Prefs.setSpeechRate(it) }
             Spacer(Modifier.height(6.dp))
@@ -146,6 +140,8 @@ fun SettingsScreen() {
         Section("Listening", Icons.Rounded.Hearing) {
             Toggle("Floating bubble", "Tap the bubble from any app to talk to SAM (needs “Display over other apps”)", bubble) { Prefs.setBubble(it) }
             Toggle("Silent listening", "Hide the beep some phones play when listening restarts", silentBeep) { Prefs.setSilentBeep(it) }
+            val saver by Prefs.batterySaver.collectAsState()
+            Toggle("Battery saver (screen off)", "With the screen off, SAM waits for a human voice before listening. With the screen on it always listens for “Hey Sam”.", saver) { Prefs.setBatterySaver(it) }
         }
 
         Section("Personal", Icons.Rounded.Person) {

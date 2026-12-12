@@ -20,6 +20,8 @@ object OpenRouterBrain {
     class ApiException(val code: Int, message: String) : Exception(message)
 
     @Volatile private var resolvedModel: String? = null
+    /** Speed options (no thinking, fastest provider). Dropped automatically if OpenRouter ever rejects them. */
+    @Volatile private var useSpeedOptions = true
 
     private fun open(path: String, method: String, key: String?): HttpURLConnection =
         (URL(BASE + path).openConnection() as HttpURLConnection).apply {
@@ -53,11 +55,16 @@ object OpenRouterBrain {
         }
         if (!expectUser) messages.put(JSONObject().put("role", "assistant").put("content", "{\"reply\": \"Okay.\", \"mood\": \"NORMAL\", \"action\": null}"))
         messages.put(JSONObject().put("role", "user").put("content", userText))
-        return JSONObject()
+        val body = JSONObject()
             .put("model", model)
             .put("messages", messages)
-            .put("max_tokens", 1024)
+            .put("max_tokens", 500)
             .put("temperature", 0.8)
+        if (useSpeedOptions) {
+            body.put("reasoning", JSONObject().put("enabled", false))           // answer straight away, no thinking pause
+            body.put("provider", JSONObject().put("sort", "latency"))           // route to the quickest server
+        }
+        return body
     }
 
     /** Finds OpenRouter's current Claude Haiku model id in case the default name ever changes. */
@@ -83,8 +90,7 @@ object OpenRouterBrain {
             val c = open("/chat/completions", "POST", key)
             c.doOutput = true
             c.outputStream.use { it.write(buildRequest(model, userText, lang, mood).toString().toByteArray()) }
-            val (code, body) = readBody(c)
-            c.disconnect()
+            val (code, body) = readBody(c) // connection is kept alive and reused for the next reply
             if (code in 200..299) {
                 resolvedModel = model
                 val root = JSONObject(body)
@@ -93,6 +99,10 @@ object OpenRouterBrain {
                 if (content.isBlank() && root.has("error")) throw ApiException(500, errorMessage(body))
                 return ClaudeBrain.parse(content, lang)
             }
+            // Speed options not accepted: retry once without them.
+            if (code == 400 && useSpeedOptions && (body.contains("reasoning", true) || body.contains("provider", true))) {
+                useSpeedOptions = false; attempt = 0; continue
+            }
             // Model name not recognised: look up OpenRouter's current Claude Haiku id once and retry.
             if ((code == 400 || code == 404) && attempt == 1) {
                 val alt = findHaikuModel()
@@ -100,6 +110,12 @@ object OpenRouterBrain {
             }
             throw ApiException(code, errorMessage(body))
         }
+    }
+
+    /** Opens the secure connection early (when you say "Hey Sam") so the reply comes back faster. */
+    fun prewarm() {
+        if (Prefs.openRouterKey.value.isBlank()) return
+        Thread({ runCatching { readBody(open("/key", "GET", Prefs.openRouterKey.value)) } }, "sam-prewarm").apply { isDaemon = true; start() }
     }
 
     /** Remaining prepaid credit in US dollars, or null if it can't be read. */

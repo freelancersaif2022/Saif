@@ -66,7 +66,7 @@ object ClaudeBrain {
             appendLine(Action.catalog())
             appendLine()
             appendLine("Respond with ONLY a single JSON object, no other text:")
-            appendLine("{\"reply\": \"what you say out loud\", \"mood\": \"NORMAL|HAPPY|EXCITED|SHY|SAD|ANGRY|CARING\", \"action\": null or {\"type\": \"ACTION_NAME\", \"arg\": \"text\", \"arg2\": \"text\", \"num\": number}}")
+            appendLine("{\"reply\": \"what you say out loud\", \"mood\": \"NORMAL|HAPPY|EXCITED|SHY|SAD|ANGRY|CARING\", \"action\": null or {\"type\": \"ACTION_NAME\", \"arg\": \"text\", \"arg2\": \"text\", \"num\": number, \"arg3\": \"text\"}}")
             appendLine("Users speak freely: any word order, Hinglish/Banglish, mixed languages (\"on the flashlight\", \"flashlight on koro\", \"torch jalao\" all mean FLASH_ON). Always map the intent to the right action.")
             appendLine("For app names in actions, use the app's real English name (e.g. \"WhatsApp\", \"YouTube\"). For search/play queries keep the user's words. If unsure what they want, ask a short question with action null.")
         }
