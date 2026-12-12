@@ -84,6 +84,7 @@ import com.saif.sam.core.UnlockType
 import com.saif.sam.core.VoiceGender
 import com.saif.sam.service.SamService
 import com.saif.sam.voice.VoiceOutput
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen() {
@@ -154,6 +155,8 @@ fun SettingsScreen() {
         }
 
         Section("AI brain", Icons.Rounded.Psychology) {
+            val provider by Prefs.provider.collectAsState()
+            val orKey by Prefs.openRouterKey.collectAsState()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.clip(RoundedCornerShape(50)).background(p.accentBrush).padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text("Claude Haiku 5.5", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -161,21 +164,55 @@ fun SettingsScreen() {
                 Spacer(Modifier.width(8.dp))
                 Text("fastest replies", color = p.textDim, fontSize = 12.sp)
             }
+            Spacer(Modifier.height(12.dp))
+            Segmented(listOf("OpenRouter", "Anthropic"), if (provider == com.saif.sam.core.AiProvider.OPENROUTER) 0 else 1, Modifier.fillMaxWidth()) {
+                Prefs.setProvider(if (it == 0) com.saif.sam.core.AiProvider.OPENROUTER else com.saif.sam.core.AiProvider.CLAUDE)
+            }
             Spacer(Modifier.height(10.dp))
-            Text("Phone commands work offline. Paste your Anthropic API key for natural conversation in all 3 languages. Stored only on this phone.",
-                color = p.textDim, fontSize = 12.sp, lineHeight = 17.sp)
-            Spacer(Modifier.height(10.dp))
-            var k by remember { mutableStateOf(key) }
             var show by remember { mutableStateOf(false) }
-            OutlinedTextField(
-                value = k, onValueChange = { k = it; Prefs.setApiKey(it) }, label = { Text("API key (sk-ant-…)") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                trailingIcon = { IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) } },
-                colors = fieldColors()
-            )
-            if (key.isNotBlank()) Text("✓ Key saved", color = p.good, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            if (provider == com.saif.sam.core.AiProvider.OPENROUTER) {
+                Text("openrouter.ai › sign in › Credits (add $5) › Keys › Create key. Paste it below. Phone commands work offline and use no credit.",
+                    color = p.textDim, fontSize = 12.sp, lineHeight = 17.sp)
+                Spacer(Modifier.height(10.dp))
+                var k by remember { mutableStateOf(orKey) }
+                OutlinedTextField(
+                    value = k, onValueChange = { k = it; Prefs.setOpenRouterKey(it) }, label = { Text("OpenRouter key (sk-or-…)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = { IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) } },
+                    colors = fieldColors()
+                )
+                if (orKey.isNotBlank()) {
+                    var balance by remember { mutableStateOf("") }
+                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PrimaryButton("Check balance") {
+                            balance = "Checking…"
+                            scope.launch {
+                                val left = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.saif.sam.brain.OpenRouterBrain.remainingCredit() }
+                                balance = left?.let { "$" + "%.2f".format(it) + " left" } ?: "Couldn't read balance: check key / internet"
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(balance.ifBlank { "✓ Key saved" }, color = p.good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Text("Direct Anthropic key (needs Anthropic account verification).", color = p.textDim, fontSize = 12.sp, lineHeight = 17.sp)
+                Spacer(Modifier.height(10.dp))
+                var k by remember { mutableStateOf(key) }
+                OutlinedTextField(
+                    value = k, onValueChange = { k = it; Prefs.setApiKey(it) }, label = { Text("API key (sk-ant-…)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = { IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) } },
+                    colors = fieldColors()
+                )
+                if (key.isNotBlank()) Text("✓ Key saved", color = p.good, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            }
         }
 
         Section("Memory", Icons.Rounded.Memory) {

@@ -43,7 +43,7 @@ object ClaudeBrain {
         return client!!
     }
 
-    private fun systemPrompt(lang: AppLanguage, mood: Mood): String {
+    fun systemPrompt(lang: AppLanguage, mood: Mood): String {
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.ENGLISH).format(Date())
         val facts = MemoryStore.facts().takeLast(40)
         val gender = Prefs.gender.value.name.lowercase()

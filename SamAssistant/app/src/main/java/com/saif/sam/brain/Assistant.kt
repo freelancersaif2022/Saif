@@ -71,9 +71,14 @@ class Assistant(private val ctx: Context) {
         if (action != null) return finish(text, run(action, text, lang, mood, learnedFrom = null))
 
         // 3) Conversation / complex requests -> AI brain
-        if (Prefs.apiKey.value.isBlank()) return finish(text, offlineChat(text, lang, mood))
+        if (!Prefs.hasBrainKey()) return finish(text, offlineChat(text, lang, mood))
         return try {
-            val reply = withContext(Dispatchers.IO) { ClaudeBrain.respond(aliasCommand ?: text, lang, mood) }
+            val reply = withContext(Dispatchers.IO) {
+                when (Prefs.provider.value) {
+                    com.saif.sam.core.AiProvider.OPENROUTER -> OpenRouterBrain.respond(aliasCommand ?: text, lang, mood)
+                    com.saif.sam.core.AiProvider.CLAUDE -> ClaudeBrain.respond(aliasCommand ?: text, lang, mood)
+                }
+            }
             MoodEngine.set(reply.mood)
             if (reply.action != null) {
                 val r = run(reply.action, text, lang, reply.mood, learnedFrom = text)
@@ -83,6 +88,10 @@ class Assistant(private val ctx: Context) {
             } else finish(text, Response(reply.text, lang, reply.mood))
         } catch (e: ClaudeBrain.NoKeyException) {
             finish(text, offlineChat(text, lang, mood))
+        } catch (e: OpenRouterBrain.ApiException) {
+            com.saif.sam.SamApp.instance.record(Thread.currentThread(), e)
+            val key = when (e.code) { 401, 403 -> "bad_key"; 402 -> "no_credit"; 429, 502, 503 -> "busy_ai"; else -> "net_err" }
+            finish(text, Response(Phrases.moody(key, lang, Mood.SAD), lang, Mood.SAD))
         } catch (e: Throwable) {
             finish(text, Response(Phrases.moody("net_err", lang, Mood.SAD), lang, Mood.SAD))
         }

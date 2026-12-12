@@ -135,6 +135,21 @@ object Phrases {
             listOf("দুঃখিত, ইন্টারনেটে সমস্যা হচ্ছে। আবার চেষ্টা করো।"),
             listOf("माफ़ कीजिए, इंटरनेट में दिक्कत है। फिर से कोशिश करें।"),
         ),
+        "no_credit" to L(
+            listOf("My AI credit has run out. Please top up your OpenRouter balance."),
+            listOf("আমার এআই ক্রেডিট শেষ। OpenRouter এ ব্যালান্স টপআপ করো।"),
+            listOf("मेरा एआई क्रेडिट खत्म हो गया है। OpenRouter में बैलेंस टॉप-अप करें।"),
+        ),
+        "bad_key" to L(
+            listOf("My AI key isn't working. Please check the key in Settings."),
+            listOf("এআই কী কাজ করছে না। সেটিংসে কী টা চেক করো।"),
+            listOf("एआई की काम नहीं कर रही। सेटिंग में की चेक करें।"),
+        ),
+        "busy_ai" to L(
+            listOf("I'm a bit busy right now. Try again in a moment."),
+            listOf("এখন একটু ব্যস্ত আছি। একটু পরে আবার বলো।"),
+            listOf("अभी थोड़ी व्यस्त हूँ। थोड़ी देर में फिर से बोलिए।"),
+        ),
         "not_understood" to L(
             listOf("Sorry, I didn't get that. Can you say it again?"),
             listOf("দুঃখিত, বুঝতে পারিনি। আবার বলবে?"),

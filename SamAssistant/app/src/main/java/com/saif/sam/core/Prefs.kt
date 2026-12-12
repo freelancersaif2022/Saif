@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 enum class ThemeMode { LIGHT, DARK, SYSTEM }
+enum class AiProvider(val label: String) { OPENROUTER("OpenRouter"), CLAUDE("Anthropic") }
 enum class UnlockType(val label: String) { SWIPE("Swipe"), PIN("PIN"), PATTERN("Pattern"), PASSWORD("Password") }
 
 object Prefs {
@@ -20,6 +21,10 @@ object Prefs {
     val gender: StateFlow<VoiceGender> = _gender
     private val _apiKey = MutableStateFlow("")
     val apiKey: StateFlow<String> = _apiKey
+    private val _openRouterKey = MutableStateFlow("")
+    val openRouterKey: StateFlow<String> = _openRouterKey
+    private val _provider = MutableStateFlow(AiProvider.OPENROUTER)
+    val provider: StateFlow<AiProvider> = _provider
     private val _userName = MutableStateFlow("Boss")
     val userName: StateFlow<String> = _userName
     private val _silentBeep = MutableStateFlow(true)
@@ -48,6 +53,8 @@ object Prefs {
         _language.value = AppLanguage.fromCode(sp.getString("lang", "en"))
         _gender.value = runCatching { VoiceGender.valueOf(sp.getString("gender", "FEMALE")!!) }.getOrDefault(VoiceGender.FEMALE)
         _apiKey.value = sp.getString("api_key", "") ?: ""
+        _openRouterKey.value = sp.getString("or_key", "") ?: ""
+        _provider.value = runCatching { AiProvider.valueOf(sp.getString("ai_provider", "OPENROUTER")!!) }.getOrDefault(AiProvider.OPENROUTER)
         _userName.value = sp.getString("user_name", "Boss") ?: "Boss"
         _silentBeep.value = sp.getBoolean("silent_beep", true)
         _autoLanguage.value = sp.getBoolean("auto_lang", true)
@@ -65,6 +72,15 @@ object Prefs {
     fun setLanguage(l: AppLanguage) { _language.value = l; sp.edit().putString("lang", l.code).apply() }
     fun setGender(g: VoiceGender) { _gender.value = g; sp.edit().putString("gender", g.name).apply() }
     fun setApiKey(k: String) { _apiKey.value = k.trim(); sp.edit().putString("api_key", k.trim()).apply() }
+    fun setOpenRouterKey(k: String) { _openRouterKey.value = k.trim(); sp.edit().putString("or_key", k.trim()).apply() }
+    fun setProvider(p: AiProvider) { _provider.value = p; sp.edit().putString("ai_provider", p.name).apply() }
+
+    /** True when the selected AI brain has a key. */
+    fun hasBrainKey(): Boolean = when (_provider.value) {
+        AiProvider.OPENROUTER -> _openRouterKey.value.isNotBlank()
+        AiProvider.CLAUDE -> _apiKey.value.isNotBlank()
+    }
+
     fun setUserName(n: String) { val v = n.ifBlank { "Boss" }; _userName.value = v; sp.edit().putString("user_name", v).apply() }
     fun setSilentBeep(b: Boolean) { _silentBeep.value = b; sp.edit().putBoolean("silent_beep", b).apply() }
     fun setAutoLanguage(b: Boolean) { _autoLanguage.value = b; sp.edit().putBoolean("auto_lang", b).apply() }
