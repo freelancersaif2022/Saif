@@ -37,7 +37,7 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+            if (status == TextToSpeech.SUCCESS) runCatching {
                 ready = true
                 tts?.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -156,6 +156,12 @@ class VoiceOutput(context: Context, private val onReady: () -> Unit = {}) {
 
     /** Speak with a specific voice (used by the voice preview in Settings). */
     fun speakWith(text: String, lang: AppLanguage, mood: Mood, forced: Voice?, onDone: () -> Unit = {}) {
+        try { speakInternal(text, lang, mood, forced, onDone) } catch (e: Throwable) {
+            com.saif.sam.SamApp.instance.record(Thread.currentThread(), e); onDone()
+        }
+    }
+
+    private fun speakInternal(text: String, lang: AppLanguage, mood: Mood, forced: Voice?, onDone: () -> Unit) {
         val engine = tts
         if (engine == null || !ready || text.isBlank()) { onDone(); return }
         val gender = Prefs.gender.value

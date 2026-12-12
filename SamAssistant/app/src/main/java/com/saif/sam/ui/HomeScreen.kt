@@ -74,8 +74,6 @@ fun HomeScreen(onOpenSetup: () -> Unit) {
     val status by SamState.status.collectAsState()
     val mood by SamState.mood.collectAsState()
     val rms by SamState.rms.collectAsState()
-    val partial by SamState.partial.collectAsState()
-    val lastCommand by SamState.lastCommand.collectAsState()
     val running by SamState.running.collectAsState()
     val lang by Prefs.language.collectAsState()
     var micGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) }
@@ -97,9 +95,7 @@ fun HomeScreen(onOpenSetup: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusDot(running, status)
                     Spacer(Modifier.width(8.dp))
-                    AnimatedContent(if (running) status.label else "Offline · tap power", transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "st") {
-                        Text(it, fontSize = 13.sp, color = p.textDim, fontWeight = FontWeight.Medium)
-                    }
+                    Text(if (running) "Online" else "Offline", fontSize = 13.sp, color = p.textDim, fontWeight = FontWeight.Medium)
                 }
             }
             val glow by animateColorAsState(if (running) p.accent else p.textDim, label = "pw")
@@ -137,35 +133,19 @@ fun HomeScreen(onOpenSetup: () -> Unit) {
         ) { SamOrb(status, mood, rms, Modifier.fillMaxSize()) }
 
         val hint = when {
-            !running -> "Tap the orb or power to start"
-            status == AssistantStatus.SLEEPING -> when (lang) {
+            !running -> "Tap power to start"
+            status == AssistantStatus.LISTENING || status == AssistantStatus.WAKING -> "Listening…"
+            status == AssistantStatus.SPEAKING -> "Speaking…"
+            status == AssistantStatus.THINKING || status == AssistantStatus.WORKING -> "Thinking…"
+            else -> when (lang) {
                 AppLanguage.ENGLISH -> "Say “Hey Sam”"; AppLanguage.BENGALI -> "বলো “হেই স্যাম”"; AppLanguage.HINDI -> "बोलिए “हे सैम”"
             }
-            else -> status.label
         }
         AnimatedContent(hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint") {
-            Text(it, color = p.textDim, fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.5.sp)
+            Text(it, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
         }
 
-        Spacer(Modifier.height(22.dp))
-
-        // ---------- what you said (stays until the next command) ----------
-        val shown = partial.ifBlank { lastCommand }
-        AnimatedVisibility(shown.isNotBlank(), enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 2 }, exit = fadeOut()) {
-            AnimatedContent(shown, transitionSpec = { (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.96f)) togetherWith fadeOut(tween(100)) }, label = "cmd") { text ->
-                Box(
-                    Modifier.padding(horizontal = 28.dp)
-                        .shadow(18.dp, RoundedCornerShape(26.dp), ambientColor = p.accent, spotColor = p.accent)
-                        .clip(RoundedCornerShape(26.dp)).background(p.deepBrush)
-                        .padding(horizontal = 22.dp, vertical = 16.dp)
-                ) {
-                    Text(
-                        "“$text”", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center, lineHeight = 26.sp, modifier = Modifier.alpha(if (partial.isNotBlank()) 0.85f else 1f)
-                    )
-                }
-            }
-        }
+        
         Spacer(Modifier.weight(0.4f))
     }
 }

@@ -41,6 +41,11 @@ class DeviceController(private val ctx: Context) {
 
     data class Outcome(val say: String, val success: Boolean = true, val sleepAfter: Boolean = false)
 
+    companion object {
+        @Volatile var lastOpened: String = ""
+        @Volatile var lastOpenedAt: Long = 0
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -152,6 +157,11 @@ class DeviceController(private val ctx: Context) {
                         launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(a.arg))))
                     Outcome(say("searching", a.arg), ok)
                 }
+                Type.STORE_SEARCH -> {
+                    val ok = launch(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(a.arg) + "&c=apps")).setPackage("com.android.vending"))
+                    Outcome(say("searching", a.arg), ok)
+                }
+                Type.IN_APP_SEARCH -> inAppSearch(a.arg, a.arg2, lang, mood)
                 Type.NAVIGATE -> {
                     val ok = launch(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(a.arg)))) ||
                         launch(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.arg))))
@@ -199,12 +209,23 @@ class DeviceController(private val ctx: Context) {
 
     // ---------------- apps ----------------
 
+    private fun inAppSearch(query: String, pkg: String, lang: AppLanguage, mood: Mood): Outcome {
+        if (pkg == "com.spotify.music" && launch(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(query))).setPackage(pkg)))
+            return Outcome(Phrases.moody("searching", lang, mood, query))
+        val s = a11y()
+        if (s != null && s.inAppSearch(query)) return Outcome(Phrases.moody("searching", lang, mood, query))
+        // No search box found: fall back to Google.
+        launch(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, query))
+        return Outcome(Phrases.moody("searching", lang, mood, query))
+    }
+
     private fun openApp(name: String, lang: AppLanguage, mood: Mood): Outcome {
         val app = AppFinder.find(ctx, name)
             ?: return Outcome(Phrases.moody("app_not_found", lang, mood, name), false)
         val intent = ctx.packageManager.getLaunchIntentForPackage(app.pkg)
             ?: return Outcome(Phrases.moody("failed", lang, mood), false)
         launch(intent.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+        lastOpened = app.pkg; lastOpenedAt = System.currentTimeMillis()
         MemoryStore.bumpUsage("app:${app.pkg}")
         return Outcome(Phrases.moody("opening", lang, mood, app.label), sleepAfter = false)
     }
@@ -248,6 +269,7 @@ class DeviceController(private val ctx: Context) {
         } else launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com/results?search_query=" + Uri.encode(query))))
         if (!ok) return Outcome(Phrases.moody("failed", lang, mood), false)
         if (play && installed) a11y()?.youtubePlayFirst()
+        lastOpened = yt; lastOpenedAt = System.currentTimeMillis()
         MemoryStore.bumpUsage("app:$yt")
         return Outcome(Phrases.moody(if (play) "yt_play" else "yt_search", lang, mood, query), sleepAfter = play)
     }

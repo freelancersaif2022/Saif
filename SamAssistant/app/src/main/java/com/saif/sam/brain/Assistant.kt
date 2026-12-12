@@ -113,10 +113,40 @@ class Assistant(private val ctx: Context) {
             Type.VOICE_MALE -> { device.applyVoiceGender(VoiceGender.MALE); return Response(Phrases.get("voice_m", lang), lang, Mood.HAPPY) }
             else -> Unit
         }
-        val outcome = withContext(Dispatchers.Main) { device.execute(a, lang, mood) }
+        val outcome = withContext(Dispatchers.Main) { device.execute(contextualize(a), lang, mood) }
         // Learning: remember how this phrase maps to an action so next time it's instant and offline.
         if (learnedFrom != null && outcome.success) MemoryStore.learn(learnedFrom, a.toJson())
         return Response(outcome.say, lang, if (outcome.success) mood else Mood.SAD, sleepAfter = outcome.sleepAfter, acted = outcome.success)
+    }
+
+    private val browsers = setOf("com.android.chrome", "com.opera.mini.native", "com.opera.browser", "org.mozilla.firefox",
+        "com.microsoft.emmx", "com.brave.browser", "com.sec.android.app.sbrowser", "com.heytap.browser", "com.UCMobile.intl")
+
+    private fun homePackage(): String = runCatching {
+        ctx.packageManager.resolveActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0)
+            ?.activityInfo?.packageName
+    }.getOrNull() ?: ""
+
+    /**
+     * Keeps SAM focused on the app you're using: "search X" while YouTube is open searches YouTube,
+     * in Play Store searches the store, in Spotify searches Spotify, in any other app uses its search box.
+     */
+    private fun contextualize(a: Action): Action {
+        val fg = com.saif.sam.control.SamAccessibilityService.instance?.currentPackage?.takeIf { it.isNotBlank() }
+            ?: com.saif.sam.control.DeviceController.lastOpened.takeIf { System.currentTimeMillis() - com.saif.sam.control.DeviceController.lastOpenedAt < 10 * 60_000 }
+            ?: return a
+        val explicitYt = a.arg2 == "yt"
+        val search = a.type == Type.WEB_SEARCH || (a.type == Type.YOUTUBE_SEARCH && !explicitYt)
+        val genericPlay = a.type == Type.YOUTUBE_PLAY && !explicitYt
+        return when {
+            fg == "com.google.android.youtube" && search -> Action(Type.YOUTUBE_SEARCH, a.arg, "yt")
+            fg == "com.android.vending" && (search || a.type == Type.YOUTUBE_SEARCH) -> Action(Type.STORE_SEARCH, a.arg)
+            fg == "com.spotify.music" && (search || genericPlay) -> Action(Type.IN_APP_SEARCH, a.arg, fg)
+            fg == "com.google.android.apps.youtube.music" && (search || genericPlay) -> Action(Type.IN_APP_SEARCH, a.arg, fg)
+            fg in browsers || fg == homePackage() || fg == ctx.packageName -> a
+            search -> Action(Type.IN_APP_SEARCH, a.arg, fg)
+            else -> a
+        }
     }
 
     private fun offlineChat(text: String, lang: AppLanguage, mood: Mood): Response {

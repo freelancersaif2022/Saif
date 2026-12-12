@@ -216,8 +216,8 @@ object CommandParser {
                 "e", "te", "er", "pe", "par", "mein", "me", "kholo", "khol", "khulo", "khule", "open koro", "open karo", "এ", "তে", "এর", "পর", "খুলে", "খোলো", "খোল", "ভিডিও", "পে", "पर", "में", "खोलो", "खोल के", "वीडियो", *FILLER)
             return when {
                 q.isBlank() -> Action(Type.OPEN_APP, "YouTube")
-                c.has(*searchWords) && !c.has(*playWords) -> Action(Type.YOUTUBE_SEARCH, q)
-                else -> Action(Type.YOUTUBE_PLAY, q)
+                c.has(*searchWords) && !c.has(*playWords) -> Action(Type.YOUTUBE_SEARCH, q, "yt")
+                else -> Action(Type.YOUTUBE_PLAY, q, "yt")
             }
         }
 
@@ -244,7 +244,7 @@ object CommandParser {
             val place = c.strip("যাওয়ার রাস্তা", "যাবার রাস্তা", "নিয়ে চলো", "দেখাও", "का रास्ता", "ले चलो", "जाने का रास्ता", "दिखाओ", "এ", "में", *FILLER)
             if (place.isNotBlank()) return Action(Type.NAVIGATE, place)
         }
-        Regex("^(?:search|google|look up|search for|search google for)(?: for)? (.+)").find(c.t)?.let { return Action(Type.WEB_SEARCH, it.groupValues[1]) }
+        Regex("^(?:search|google|look up|find|search for|search google for)(?: for)? (.+)").find(c.t)?.let { return Action(Type.WEB_SEARCH, it.groupValues[1]) }
         if (c.has("সার্চ করো", "গুগল করো", "খোঁজো", "খুঁজে দাও", "सर्च करो", "गूगल करो", "खोजो", "ढूंढो")) {
             val q = c.strip("সার্চ করো", "গুগল করো", "খোঁজো", "খুঁজে দাও", "গুগলে", "सर्च करो", "गूगल करो", "गूगल पर", "खोजो", "ढूंढो", *FILLER)
             if (q.isNotBlank()) return Action(Type.WEB_SEARCH, q)

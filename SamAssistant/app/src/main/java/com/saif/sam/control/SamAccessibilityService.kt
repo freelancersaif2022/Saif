@@ -57,7 +57,9 @@ class SamAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         event.packageName?.toString()?.let {
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) currentPackage = it
+            // Remember the app you're actually using (ignore SAM's own overlay and the system UI).
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && it != packageName &&
+                !it.contains("systemui") && it != "android" && !it.contains("inputmethod")) currentPackage = it
         }
         if (tasks.isNotEmpty()) runTasks()
     }
@@ -248,6 +250,28 @@ class SamAccessibilityService : AccessibilityService() {
         })
     }
 
+    /** Types a query into the open app's own search box (taps its search icon first if needed). */
+    fun inAppSearch(query: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val field = allNodes(root).firstOrNull { it.isEditable && it.isVisibleToUser }
+        if (field == null) {
+            val btn = findByText(root, listOf("search", "সার্চ", "খুঁজুন", "অনুসন্ধান", "खोजें", "सर्च", "खोज")) ?: return false
+            clickNode(btn)
+        }
+        addTask(Task("insearch", null, 6_000) { r ->
+            val f = allNodes(r).firstOrNull { it.isEditable && it.isVisibleToUser && it.isFocused }
+                ?: allNodes(r).firstOrNull { it.isEditable && it.isVisibleToUser } ?: return@Task false
+            f.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query) })
+            main.postDelayed({
+                val ok = if (Build.VERSION.SDK_INT >= 30) f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) else false
+                if (!ok) rootInActiveWindow?.let { rr -> findByText(rr, listOf("search", "সার্চ", "खोजें"), exact = true)?.let { clickNode(it) } }
+            }, 300)
+            true
+        })
+        return true
+    }
+
     /** Presses the shutter in the camera app. */
     fun cameraShutter() {
         addTask(Task("shutter", null, 10_000) { root ->
@@ -262,116 +286,160 @@ class SamAccessibilityService : AccessibilityService() {
     // ---------------- voice unlock ----------------
 
     private fun keyguardRoot(): AccessibilityNodeInfo? {
-        rootInActiveWindow?.let { r ->
-            val p = r.packageName?.toString() ?: ""
-            if (p.contains("systemui") || p.contains("keyguard")) return r
-        }
+        var fallback: AccessibilityNodeInfo? = null
         for (w in runCatching { windows }.getOrDefault(emptyList())) {
             val r = w.root ?: continue
             val p = r.packageName?.toString() ?: ""
-            if (p.contains("systemui") || p.contains("keyguard")) return r
+            if (p == packageName) continue // never our own helper window
+            if (p.contains("systemui") || p.contains("keyguard") || p.contains("lockscreen")) return r
+            if (fallback == null && w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) fallback = r
         }
-        return rootInActiveWindow
+        rootInActiveWindow?.let { r -> if (r.packageName?.toString() != packageName) return r }
+        return fallback
     }
 
     private fun nodeText(n: AccessibilityNodeInfo): String =
         (n.text?.toString()?.trim() ?: "").ifEmpty { n.contentDescription?.toString()?.trim() ?: "" }
 
+    private fun bounds(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
+
+    /** A PIN key looks like "5", "5 JKL", "5\nJKL" or "5,JKL" — never "1:34" (clock) or "84%" (battery). */
+    private val pinKey = Regex("^(\\d)(?:[\\s,]+[A-Za-z+ ]*)?$")
+
     /**
-     * Fills in the lock screen with your saved PIN / pattern / password. Makes exactly ONE attempt
-     * (never retries) so a mistake can't trigger a lockout.
+     * Fills in the lock screen with your saved PIN / pattern / password.
+     *  - waits until the keypad / pattern grid has stopped animating (same position twice) before touching it
+     *  - makes exactly ONE attempt (never retries) so a mistake can't cause a lockout
      */
     fun unlock(type: UnlockType, code: String, onResult: (Boolean) -> Unit = {}) {
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         val start = System.currentTimeMillis()
         var entered = false
         var lastSwipe = 0L
+        var lastSignature = ""
         val step = object : Runnable {
             override fun run() {
                 val now = System.currentTimeMillis()
                 if (!km.isKeyguardLocked) { onResult(true); return }
-                if (now - start > 12_000) { onResult(false); return }
+                if (now - start > 14_000) { onResult(false); return }
                 if (!entered) {
-                    val root = keyguardRoot()
-                    val nodes = root?.let { allNodes(it).filter { n -> n.isVisibleToUser } }.orEmpty()
-                    entered = when (type) {
-                        UnlockType.SWIPE -> false
-                        UnlockType.PIN -> enterPin(nodes, code)
-                        UnlockType.PASSWORD -> enterPassword(nodes, code)
-                        UnlockType.PATTERN -> enterPattern(nodes, code, fallback = now - start > 3_000)
+                    val nodes = keyguardRoot()?.let { allNodes(it).filter { n -> n.isVisibleToUser } }.orEmpty()
+                    val target = when (type) {
+                        UnlockType.SWIPE -> null
+                        UnlockType.PIN -> pinTargets(nodes, code)
+                        UnlockType.PASSWORD -> passwordField(nodes)?.let { listOf(it) }
+                        UnlockType.PATTERN -> patternView(nodes)?.let { listOf(it) }
                     }
-                    // Bouncer not showing yet: swipe up to reveal it (or to unlock a swipe-only lock).
-                    if (!entered && now - lastSwipe > 1_600 && now - start > 700) { lastSwipe = now; swipeUp() }
+                    if (target != null && target.isNotEmpty()) {
+                        val sig = target.joinToString("|") { bounds(it).flattenToString() }
+                        if (sig == lastSignature) {
+                            entered = true
+                            when (type) {
+                                UnlockType.PIN -> enterPin(target, code)
+                                UnlockType.PASSWORD -> enterPassword(target[0], code)
+                                UnlockType.PATTERN -> drawPattern(bounds(target[0]), code)
+                                UnlockType.SWIPE -> Unit
+                            }
+                        } else lastSignature = sig // keypad still moving: check again next tick
+                    } else if (now - lastSwipe > 1_800 && now - start > 600) {
+                        // Bouncer not visible yet: swipe up to reveal it (also opens a swipe-only lock).
+                        lastSwipe = now; swipeUp()
+                    }
+                    // Pattern view not exposed by this phone's lock screen: use the standard grid position once.
+                    if (!entered && type == UnlockType.PATTERN && now - start > 5_000) {
+                        entered = true
+                        val (w, h) = screen(); val size = (w * 0.78f).toInt()
+                        val left = ((w - size) / 2).toInt(); val top = (h * 0.5f).toInt()
+                        drawPattern(Rect(left, top, left + size, top + size), code)
+                    }
                 }
-                main.postDelayed(this, 350)
+                main.postDelayed(this, 300)
             }
         }
-        main.postDelayed(step, 400)
+        main.postDelayed(step, 450)
     }
 
-    private fun enterPin(nodes: List<AccessibilityNodeInfo>, code: String): Boolean {
+    /** The node for each digit of the PIN (lowest on screen wins, i.e. the keypad, not the clock). */
+    private fun pinTargets(nodes: List<AccessibilityNodeInfo>, code: String): List<AccessibilityNodeInfo>? {
         val digits = code.filter { it.isDigit() }
-        if (digits.isEmpty()) return false
+        if (digits.isEmpty()) return null
         val keys = HashMap<Char, AccessibilityNodeInfo>()
         for (n in nodes) {
             val t = nodeText(n)
-            val d = t.firstOrNull()
-            if (d != null && d.isDigit() && (t.length == 1 || (t.length > 1 && !t[1].isDigit()))) keys.putIfAbsent(d, n)
+            val m = pinKey.matchEntire(t) ?: continue
+            val d = m.groupValues[1][0]
+            val prev = keys[d]
+            if (prev == null || bounds(n).centerY() > bounds(prev).centerY()) keys[d] = n
         }
-        if (!digits.all { keys.containsKey(it) }) return false
-        digits.forEachIndexed { i, ch -> main.postDelayed({ keys[ch]?.let { clickNode(it) } }, 120L * i) }
-        main.postDelayed({
-            val root = keyguardRoot() ?: return@postDelayed
-            val enter = allNodes(root).firstOrNull { n ->
-                val t = nodeText(n).lowercase(); val id = n.viewIdResourceName ?: ""
-                t in setOf("enter", "ok", "done", "confirm", "✓") || id.contains("key_enter") || id.contains("ok_button")
-            }
-            enter?.let { clickNode(it) }
-        }, 120L * digits.length + 250)
-        return true
+        // A real keypad shows all ten digits.
+        if (keys.size < 10 && !digits.all { keys.containsKey(it) }) return null
+        if (!digits.all { keys.containsKey(it) }) return null
+        return digits.map { keys[it]!! }
     }
 
-    private fun enterPassword(nodes: List<AccessibilityNodeInfo>, code: String): Boolean {
-        val field = nodes.firstOrNull { it.isPassword && it.isEditable } ?: nodes.firstOrNull { it.isEditable } ?: return false
+    private fun press(n: AccessibilityNodeInfo) {
+        val ok = if (n.isClickable) n.performAction(AccessibilityNodeInfo.ACTION_CLICK) else false
+        if (!ok) { val r = bounds(n); tap(r.exactCenterX(), r.exactCenterY()) }
+    }
+
+    private fun enterPin(keys: List<AccessibilityNodeInfo>, code: String) {
+        keys.forEachIndexed { i, k -> main.postDelayed({ press(k) }, 160L * i) }
+        main.postDelayed({ pressEnter() }, 160L * keys.size + 300)
+    }
+
+    private fun pressEnter() {
+        for (w in runCatching { windows }.getOrDefault(emptyList())) {
+            val r = w.root ?: continue
+            if (r.packageName?.toString() == packageName) continue
+            val enter = allNodes(r).firstOrNull { n ->
+                val t = nodeText(n).lowercase(); val id = (n.viewIdResourceName ?: "").lowercase()
+                n.isVisibleToUser && (t in setOf("enter", "ok", "done", "go", "confirm", "✓") || id.contains("key_enter") || id.contains("ok_button"))
+            }
+            if (enter != null) { press(enter); return }
+        }
+    }
+
+    private fun passwordField(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? =
+        nodes.firstOrNull { it.isPassword && it.isEditable } ?: nodes.firstOrNull { it.isEditable }
+
+    private fun enterPassword(field: AccessibilityNodeInfo, code: String) {
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code) }
-        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         main.postDelayed({
-            val ok = if (Build.VERSION.SDK_INT >= 30) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) else false
-            if (!ok) keyguardRoot()?.let { r ->
-                allNodes(r).firstOrNull { n -> nodeText(n).lowercase() in setOf("enter", "ok", "done", "go") }?.let { clickNode(it) }
-            }
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code) }
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            main.postDelayed({
+                val ok = if (Build.VERSION.SDK_INT >= 30) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) else false
+                if (!ok) pressEnter()
+            }, 350)
         }, 250)
-        return true
     }
 
-    private fun enterPattern(nodes: List<AccessibilityNodeInfo>, code: String, fallback: Boolean): Boolean {
-        val dots = code.filter { it in '1'..'9' }.map { it - '1' }
-        if (dots.size < 2) return false
-        val view = nodes.firstOrNull { n ->
+    /** The pattern grid: prefer the real LockPatternView, else the most square "pattern" node. */
+    private fun patternView(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val candidates = nodes.filter { n ->
             val cls = n.className?.toString() ?: ""; val id = n.viewIdResourceName ?: ""
-            cls.contains("LockPatternView") || id.contains("lockPatternView", true) || id.contains("pattern", true)
-        }
-        val r = Rect()
-        if (view != null) view.getBoundsInScreen(r)
-        else if (fallback) {
-            // Typical pattern grid position when the view isn't exposed: square in the lower-middle of the screen.
-            val (w, h) = screen(); val size = (w * 0.74f).toInt()
-            val left = ((w - size) / 2).toInt(); val top = (h * 0.47f).toInt()
-            r.set(left, top, left + size, top + size)
-        } else return false
-        if (r.isEmpty) return false
-        val side = minOf(r.width(), r.height()).toFloat()
-        val left = r.exactCenterX() - side / 2; val top = r.exactCenterY() - side / 2
+            cls.contains("LockPatternView") || cls.contains("PatternView") || id.contains("lockPatternView", true) || id.contains("pattern", true)
+        }.filter { !bounds(it).isEmpty }
+        candidates.firstOrNull { (it.className?.toString() ?: "").contains("LockPatternView") }?.let { return it }
+        return candidates.minByOrNull { n ->
+            val r = bounds(n); val ratio = r.width().toFloat() / r.height().coerceAtLeast(1)
+            kotlin.math.abs(1f - ratio) * 10 - r.width() / 10000f
+        }?.takeIf { val r = bounds(it); val ratio = r.width().toFloat() / r.height().coerceAtLeast(1); ratio in 0.7f..1.4f }
+    }
+
+    /** Draws the pattern through the 3×3 grid (each dot sits at the centre of its third of the view). */
+    private fun drawPattern(r: Rect, code: String) {
+        val dots = code.filter { it in '1'..'9' }.map { it - '1' }
+        if (dots.size < 2 || r.isEmpty) return
         val path = Path()
         dots.forEachIndexed { i, d ->
-            val x = left + side * ((d % 3) * 2 + 1) / 6f
-            val y = top + side * ((d / 3) * 2 + 1) / 6f
+            val x = r.left + r.width() * ((d % 3) + 0.5f) / 3f
+            val y = r.top + r.height() * ((d / 3) + 0.5f) / 3f
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        val dur = (140L * dots.size + 200).coerceAtMost(3000)
+        val dur = (220L * dots.size + 250).coerceAtMost(4000)
         dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, dur)).build(), null, null)
-        return true
     }
 
     companion object {

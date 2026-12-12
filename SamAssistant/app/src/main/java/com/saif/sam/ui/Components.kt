@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,32 +45,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Floating pill navigation bar with a sliding, expanding active tab. */
+/** Icon-only floating dock: a glowing green circle slides to the selected tab. */
 @Composable
 fun SamNavBar(items: List<Pair<String, ImageVector>>, selected: Int, onSelect: (Int) -> Unit) {
     val p = LocalSam.current
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 10.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .shadow(22.dp, RoundedCornerShape(32.dp), ambientColor = p.accent.copy(alpha = 0.35f), spotColor = p.accent.copy(alpha = 0.35f))
-                .clip(RoundedCornerShape(32.dp)).background(p.surface)
-                .border(1.dp, p.stroke, RoundedCornerShape(32.dp)).padding(6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        val slot = 72.dp
+        Box(
+            Modifier.width(slot * items.size + 16.dp).height(72.dp)
+                .shadow(24.dp, RoundedCornerShape(36.dp), ambientColor = p.accent.copy(alpha = 0.4f), spotColor = p.accent.copy(alpha = 0.4f))
+                .clip(RoundedCornerShape(36.dp)).background(p.surface)
+                .border(1.dp, p.stroke, RoundedCornerShape(36.dp)).padding(8.dp)
         ) {
-            items.forEachIndexed { i, (label, icon) ->
-                val sel = i == selected
-                val w by animateDpAsState(if (sel) 138.dp else 58.dp, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), label = "w")
-                val tint by animateColorAsState(if (sel) Color.White else p.textDim, tween(180), label = "t")
-                Row(
-                    Modifier.height(52.dp).width(w).clip(RoundedCornerShape(26.dp))
-                        .background(if (sel) p.accentBrush else SolidColor(Color.Transparent))
-                        .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) },
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
-                    AnimatedVisibility(sel, enter = expandHorizontally(tween(200)) + fadeIn(tween(200)), exit = shrinkHorizontally(tween(150)) + fadeOut(tween(120))) {
-                        Row { Spacer(Modifier.width(8.dp)); Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1) }
-                    }
+            val x by animateDpAsState(slot * selected, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium), label = "x")
+            Box(
+                Modifier.offset(x = x + 8.dp).size(56.dp)
+                    .shadow(14.dp, CircleShape, ambientColor = p.accent, spotColor = p.accent)
+                    .clip(CircleShape).background(p.accentBrush)
+            )
+            Row {
+                items.forEachIndexed { i, (label, icon) ->
+                    val sel = i == selected
+                    val tint by animateColorAsState(if (sel) Color.White else p.textDim, tween(160), label = "t")
+                    val scale by androidx.compose.animation.core.animateFloatAsState(if (sel) 1.12f else 1f, spring(dampingRatio = 0.5f), label = "s")
+                    Box(
+                        Modifier.width(slot).height(56.dp).clickable(remember { MutableInteractionSource() }, null) { onSelect(i) },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(26.dp).scale(scale)) }
                 }
             }
         }

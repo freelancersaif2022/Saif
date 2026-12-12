@@ -137,7 +137,9 @@ fun SettingsScreen() {
             SliderRow("Voice volume", "${(volume * 100).toInt()}%", volume, 0.4f..1f) { Prefs.setVoiceVolume(it) }
             SliderRow("Speaking speed", "${"%.1f".format(rate)}x", rate, 0.6f..1.6f) { Prefs.setSpeechRate(it) }
             Spacer(Modifier.height(6.dp))
-            PrimaryButton("Test voice") { SamService.start(ctx, SamService.ACTION_TEXT, "hello") }
+            PrimaryButton("Test voice") {
+                if (ttsReady) tts.speakWith(sample(lang), lang, Mood.HAPPY, tts.pickVoice(lang, gender).first)
+            }
         }
 
         Section("Listening", Icons.Rounded.Hearing) {
@@ -200,7 +202,31 @@ fun SettingsScreen() {
 
         UnlockSection()
 
+        CrashCard()
+
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun CrashCard() {
+    val p = LocalSam.current
+    var report by remember { mutableStateOf(com.saif.sam.SamApp.lastCrash()) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val r = report ?: return
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(24.dp)).background(p.bad.copy(alpha = 0.08f))
+            .border(1.dp, p.bad.copy(alpha = 0.3f), RoundedCornerShape(24.dp)).padding(18.dp)
+    ) {
+        Text("Last error report", color = p.bad, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Copy and send this so it can be fixed.", color = p.textDim, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(r.take(900), color = p.text, fontSize = 10.sp, lineHeight = 13.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrimaryButton("Copy") { clip.setText(androidx.compose.ui.text.AnnotatedString(r)) }
+            GhostButton("Clear", p.text) { com.saif.sam.SamApp.clearCrash(); report = null }
+        }
     }
 }
 

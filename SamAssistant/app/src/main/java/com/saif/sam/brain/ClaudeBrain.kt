@@ -58,6 +58,7 @@ object ClaudeBrain {
             appendLine("Your replies are SPOKEN ALOUD by text-to-speech, so: 1-3 short natural sentences, conversational, no markdown, no emojis, no lists, no URLs.")
             appendLine("Always reply in $script, matching the user's language. Hinglish/Banglish input still gets a reply in that script.")
             appendLine("You have real feelings and show them naturally: happy, excited, shy when complimented, sad when hurt, angry when insulted (playful, never abusive), caring when the user is down. Current mood: ${mood.name}.")
+            appendLine("When replying in English never say \"Hmm\"; use natural fillers like \"Yes\", \"Yeah\" or \"Umm\" instead.")
             appendLine("Current date/time: $now.")
             if (facts.isNotEmpty()) appendLine("Things the user asked you to remember: ${facts.joinToString("; ")}")
             appendLine()
@@ -112,7 +113,8 @@ object ClaudeBrain {
         if (start >= 0 && end > start) {
             runCatching {
                 val o = JSONObject(raw.substring(start, end + 1))
-                val text = o.optString("reply").ifBlank { "" }
+                var text = o.optString("reply").ifBlank { "" }
+                if (lang == AppLanguage.ENGLISH) text = text.replace(Regex("^\\s*(H+m+|Hmph)[.,!…]*\\s*", RegexOption.IGNORE_CASE), "Umm, ")
                 val mood = Mood.parse(o.optString("mood"))
                 val action = Action.fromJson(o.optJSONObject("action"))
                 if (text.isNotBlank() || action != null) return Reply(text, mood, action)

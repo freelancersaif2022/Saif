@@ -2,7 +2,7 @@
 
 Kotlin + Jetpack Compose. Say **"Hey Sam"** (or **হেই স্যাম** / **हे सैम**) and talk in **English, Bengali or Hindi**.
 
-**APK:** `release/SAM-v2.0.apk` (Android 8.0+, installs over v1.0)
+**APK:** `release/SAM-v2.1.apk` (Android 8.0+, installs over earlier versions)
 
 ## First-time setup (2 minutes)
 1. Install the APK (allow "Install unknown apps" for your file manager or browser).
@@ -12,6 +12,15 @@ Kotlin + Jetpack Compose. Say **"Hey Sam"** (or **হেই স্যাম** / 
 3. **Settings › AI brain**: paste your Anthropic API key (SAM uses Claude Haiku 5.5, the fastest model). Phone commands work without it.
 4. Tap the **power** button on the Assistant tab. SAM goes to sleep and waits for "Hey Sam".
 5. For the best voices, install Google *Speech Services* and download the Bengali and Hindi voices (Settings › Text-to-speech) plus the offline speech packs in the Google app.
+
+## New in 2.1
+- Battery saver listening: a tiny on-device voice detector wakes speech recognition only when a human voice is heard
+- Full-screen dimmed overlay with just the orb and Listening / Speaking; tap anywhere to close; hides after 7 s of silence
+- Clean home screen (orb + status only) and an icon-only sliding dock
+- SAM stays focused on the open app: "search X" searches inside YouTube, Play Store, Spotify or any app's search box
+- More accurate voice unlock: waits for the keypad to settle, ignores the clock/battery text, exact pattern grid, IME enter
+- New green app icon and light launch screen; English replies use "Yeah"/"Umm" instead of "Hmm"
+- Crash-proofing: background errors no longer close the app; the last error report appears in Settings (copy & share)
 
 ## New in 2.0
 - Light mode by default with a dark mode option; green theme; floating pill navigation

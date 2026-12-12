@@ -36,6 +36,7 @@ import com.saif.sam.core.Prefs
 import com.saif.sam.core.SamState
 import com.saif.sam.core.VoiceGender
 import com.saif.sam.ui.MainActivity
+import com.saif.sam.voice.VoiceGate
 import com.saif.sam.voice.VoiceInput
 import com.saif.sam.voice.VoiceOutput
 import kotlinx.coroutines.CoroutineScope
@@ -57,13 +58,20 @@ class SamService : Service(), VoiceInput.Listener {
 
     private enum class Mode { SLEEP, ACTIVE, BUSY }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        // Never crash: log it, then get back to listening.
+        SamApp.instance.record(Thread.currentThread(), e)
+        main.post { if (started) runCatching { if (mode != Mode.SLEEP) listenForCommand() } }
+    })
     private val main = Handler(Looper.getMainLooper())
     private lateinit var input: VoiceInput
     private lateinit var output: VoiceOutput
     private lateinit var assistant: Assistant
     private lateinit var audio: AudioManager
     private lateinit var overlay: OverlayManager
+    private lateinit var gate: VoiceGate
+    /** True while the recognizer runs in SLEEP mode because the voice gate heard someone. */
+    private var wakeCheckActive = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequest? = null
 
@@ -78,6 +86,7 @@ class SamService : Service(), VoiceInput.Listener {
         super.onCreate()
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         input = VoiceInput(this, this)
+        gate = VoiceGate { onGateVoice() }
         assistant = Assistant(this)
         overlay = OverlayManager(this, onBubbleTap = { main.post { wake("") } }, onPanelClose = { main.post { goToSleep() } })
         output = VoiceOutput(this) { main.post { if (started && mode == Mode.SLEEP) listenForWake() } }
@@ -140,6 +149,7 @@ class SamService : Service(), VoiceInput.Listener {
     override fun onDestroy() {
         started = false
         main.removeCallbacksAndMessages(null)
+        gate.stop()
         input.destroy()
         output.shutdown()
         overlay.destroy()
@@ -158,6 +168,7 @@ class SamService : Service(), VoiceInput.Listener {
     }
 
     private fun restartListening() {
+        gate.stop()
         input.stop()
         main.postDelayed({ if (mode == Mode.SLEEP) listenForWake() else if (mode == Mode.ACTIVE) listenForCommand(resetTimer = false) }, 200)
     }
@@ -169,12 +180,23 @@ class SamService : Service(), VoiceInput.Listener {
         main.removeCallbacks(partialWake)
         SamState.setStatus(AssistantStatus.SLEEPING)
         SamState.setPartial("")
+        SamState.setRms(0f)
         overlay.hidePanel()
+        wakeCheckActive = false
+        // Battery saver: listen locally for a human voice first; only then run speech recognition.
+        if (!gate.start()) { wakeCheckActive = true; input.start(Prefs.language.value, longForm = false) }
+    }
+
+    private fun onGateVoice() {
+        if (!started || mode != Mode.SLEEP) return
+        gate.stop()
+        wakeCheckActive = true
         input.start(Prefs.language.value, longForm = false)
     }
 
     private fun listenForCommand(resetTimer: Boolean = true) {
         if (!started) return
+        gate.stop()
         mode = Mode.ACTIVE
         speechStarted = false
         if (resetTimer) activeDeadline = System.currentTimeMillis() + LISTEN_WINDOW_MS
@@ -187,6 +209,7 @@ class SamService : Service(), VoiceInput.Listener {
     private fun wake(remainder: String) {
         if (!started) return
         main.removeCallbacks(partialWake)
+        gate.stop()
         input.stop(); output.stop()
         mode = Mode.BUSY
         vibrate()
@@ -209,6 +232,7 @@ class SamService : Service(), VoiceInput.Listener {
     }
 
     private fun process(text: String) {
+        gate.stop()
         mode = Mode.BUSY
         main.removeCallbacks(activeTimeout)
         SamState.setPartial("")
@@ -347,7 +371,7 @@ class SamService : Service(), VoiceInput.Listener {
         val talk = PendingIntent.getService(this, 1, Intent(this, SamService::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 2, Intent(this, SamService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, SamApp.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_sam)
             .setContentTitle("SAM · ${status.label}")
             .setContentText("Say \"Hey Sam\" anytime · ${Prefs.language.value.nativeName}")
             .setContentIntent(open)

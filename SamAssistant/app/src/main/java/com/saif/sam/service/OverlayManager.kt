@@ -29,6 +29,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
@@ -160,11 +162,11 @@ class OverlayManager(private val ctx: Context, private val onBubbleTap: () -> Un
         main.removeCallbacks(removePanel)
         if (panelView == null) {
             val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.CENTER; dimAmount = 0.5f; windowAnimations = android.R.style.Animation_Dialog }
+            ).apply { gravity = Gravity.CENTER }
             val owner = OverlayOwner().also { it.start() }
             val view = compose(owner) { Panel(panelVisible, onClose = onPanelClose) }
             runCatching { wm.addView(view, params) }.onSuccess { panelView = view; panelOwner = owner }.onFailure { owner.stop(); return }
@@ -184,7 +186,7 @@ class OverlayManager(private val ctx: Context, private val onBubbleTap: () -> Un
         if (panelView == null) return
         panelVisible.value = false
         main.removeCallbacks(removePanel)
-        main.postDelayed(removePanel, 220)
+        main.postDelayed(removePanel, 260)
     }
 
     val isPanelShown get() = panelView != null && panelVisible.value
@@ -217,45 +219,37 @@ private fun Panel(visible: MutableStateFlow<Boolean>, onClose: () -> Unit) {
     val status by SamState.status.collectAsState()
     val mood by SamState.mood.collectAsState()
     val rms by SamState.rms.collectAsState()
-    val partial by SamState.partial.collectAsState()
-    val lastCommand by SamState.lastCommand.collectAsState()
-    val reply by SamState.lastReply.collectAsState()
-    val p = LocalSam.current
     val appeared = remember { mutableStateOf(false) }
     LaunchedEffect(show) { appeared.value = show }
 
-    AnimatedVisibility(
-        appeared.value,
-        enter = scaleIn(spring(dampingRatio = 0.7f, stiffness = 500f), initialScale = 0.75f) + fadeIn(tween(150)),
-        exit = scaleOut(tween(180), targetScale = 0.85f) + fadeOut(tween(160))
-    ) {
+    // Full-screen dark "shadow" with only SAM's orb and its state in the middle. Tap anywhere to dismiss.
+    AnimatedVisibility(appeared.value, enter = fadeIn(tween(200)), exit = fadeOut(tween(220))) {
         Box(
-            Modifier.padding(20.dp).width(310.dp)
-                .shadow(40.dp, RoundedCornerShape(36.dp), ambientColor = mood.primary, spotColor = mood.primary)
-                .clip(RoundedCornerShape(36.dp)).background(p.surface)
-                .border(1.dp, mood.primary.copy(alpha = 0.35f), RoundedCornerShape(36.dp))
+            Modifier.fillMaxSize()
+                .background(Brush.radialGradient(listOf(Color(0xCC03140D), Color(0xE6000000))))
+                .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
+            contentAlignment = Alignment.Center
         ) {
-            Column(Modifier.padding(horizontal = 22.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(210.dp), contentAlignment = Alignment.Center) { SamOrb(status, mood, rms, Modifier.size(210.dp)) }
-                AnimatedContent(status.label, transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) }, label = "s") {
-                    Text(it, color = mood.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                }
-                Spacer(Modifier.height(10.dp))
-                val said = partial.ifBlank { lastCommand }
-                if (said.isNotBlank()) {
-                    Box(Modifier.clip(RoundedCornerShape(20.dp)).background(p.deepBrush).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text("“$said”", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            AnimatedVisibility(
+                appeared.value,
+                enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.5f) + fadeIn(tween(180)),
+                exit = scaleOut(tween(200), targetScale = 0.7f) + fadeOut(tween(180))
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    SamOrb(status, mood, rms, Modifier.size(320.dp))
+                    AnimatedContent(
+                        when (status) {
+                            AssistantStatus.LISTENING, AssistantStatus.WAKING -> "Listening…"
+                            AssistantStatus.SPEAKING -> "Speaking…"
+                            AssistantStatus.THINKING, AssistantStatus.WORKING -> "Thinking…"
+                            else -> "Say “Hey Sam”"
+                        },
+                        transitionSpec = { (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.9f)) togetherWith fadeOut(tween(100)) },
+                        label = "s"
+                    ) {
+                        Text(it, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
                     }
                 }
-                if (reply.isNotBlank() && status == AssistantStatus.SPEAKING) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(reply, color = p.textDim, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 3, lineHeight = 18.sp)
-                }
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(p.surfaceHi).clickable { onClose() },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Rounded.Close, "Close", tint = p.textDim, modifier = Modifier.size(20.dp)) }
             }
         }
     }

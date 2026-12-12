@@ -165,7 +165,7 @@ object Phrases {
         ),
         "thanks" to L(listOf("Anytime {u}!", "You're welcome {u}."), listOf("সবসময় {u}!", "কোনো ব্যাপার না {u}।"), listOf("कभी भी {u}!", "कोई बात नहीं {u}।")),
         "angry_reply" to L(
-            listOf("Hey! That's not nice. I'm trying my best, you know.", "Hmph. Talk to me nicely, okay?"),
+            listOf("Hey! That's not nice. I'm trying my best, you know.", "Ugh. Talk to me nicely, okay?"),
             listOf("এই! এটা ঠিক না। আমি তো চেষ্টা করছি।", "হুঁ! ভালো করে কথা বলো।"),
             listOf("अरे! ये ठीक नहीं है। मैं पूरी कोशिश कर रही हूँ।", "हुंह! प्यार से बात करो ना।"),
         ),
@@ -188,11 +188,11 @@ object Phrases {
     )
 
     private val moodPrefix: Map<Mood, Triple<String, String, String>> = mapOf(
-        Mood.HAPPY to Triple("Yay! ", "দারুণ! ", "वाह! "),
+        Mood.HAPPY to Triple("Yeah! ", "দারুণ! ", "वाह! "),
         Mood.EXCITED to Triple("Woohoo! ", "উফ দারুণ! ", "अरे वाह! "),
         Mood.SHY to Triple("Umm… ", "উম… ", "उम्म… "),
-        Mood.SAD to Triple("Hmm… ", "হুম… ", "हम्म… "),
-        Mood.ANGRY to Triple("Hmph. ", "হুঁ। ", "हुंह। "),
+        Mood.SAD to Triple("Umm… ", "হুম… ", "हम्म… "),
+        Mood.ANGRY to Triple("Ugh. ", "হুঁ। ", "हुंह। "),
         Mood.CARING to Triple("", "", ""),
         Mood.NORMAL to Triple("", "", ""),
     )

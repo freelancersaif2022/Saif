@@ -19,6 +19,8 @@ class UnlockActivity : Activity() {
         else @Suppress("DEPRECATION") window.addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         )
+        // Let every touch pass through to the lock screen underneath (SAM taps the keypad there).
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (Build.VERSION.SDK_INT >= 26) {
             km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
