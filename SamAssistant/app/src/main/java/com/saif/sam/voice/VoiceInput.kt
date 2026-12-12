@@ -1,0 +1,157 @@
+package com.saif.sam.voice
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import com.saif.sam.core.AppLanguage
+import com.saif.sam.core.Prefs
+import com.saif.sam.core.SamState
+
+/**
+ * Continuous speech recognition built on Android's SpeechRecognizer.
+ * - Only human speech produces results (the recognizer's neural VAD + noise suppression ignores
+ *   fans, traffic, music beats); low-confidence noise matches are filtered out.
+ * - Automatically restarts, recovers from busy/client errors and backs off on network errors.
+ * - Optionally mutes the system "beep" that some phones play on every restart.
+ */
+class VoiceInput(private val context: Context, private val listener: Listener) {
+
+    interface Listener {
+        fun onSpeechResults(results: List<String>, confidences: FloatArray?)
+        fun onPartial(text: String)
+        fun onSilence()          // nothing was said (timeout / no match)
+        fun onFatalError(code: Int)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var recognizer: SpeechRecognizer? = null
+    @Volatile var active = false
+        private set
+    private var networkFailures = 0
+    private var mutedStreams = mutableListOf<Int>()
+
+    private fun create() {
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(context).also { it.setRecognitionListener(rl) }
+        runCatching { audio.setParameters("noise_suppression=on") }
+    }
+
+    fun start(lang: AppLanguage, longForm: Boolean) {
+        main.post {
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) { listener.onFatalError(-100); return@post }
+            if (recognizer == null) create()
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.speechTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang.speechTag)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (longForm) 1400L else 900L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (longForm) 1200L else 800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 600L)
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                }
+            }
+            if (Prefs.silentBeep.value) muteBeep()
+            active = true
+            runCatching { recognizer?.startListening(intent) }.onFailure {
+                active = false; create(); main.postDelayed({ listener.onSilence() }, 300)
+            }
+        }
+    }
+
+    fun stop() {
+        main.post {
+            active = false
+            runCatching { recognizer?.cancel() }
+            unmuteBeep()
+            SamState.setRms(0f)
+        }
+    }
+
+    fun destroy() {
+        main.post {
+            active = false
+            runCatching { recognizer?.cancel(); recognizer?.destroy() }
+            recognizer = null
+            unmuteBeep()
+        }
+    }
+
+    private fun muteBeep() {
+        if (mutedStreams.isNotEmpty()) return
+        val streams = mutableListOf(AudioManager.STREAM_SYSTEM)
+        // Some phones play the start beep on the music stream: mute it only when nothing is playing.
+        if (!audio.isMusicActive) streams += AudioManager.STREAM_MUSIC
+        for (s in streams) runCatching {
+            if (!audio.isStreamMute(s)) { audio.adjustStreamVolume(s, AudioManager.ADJUST_MUTE, 0); mutedStreams += s }
+        }
+        main.postDelayed({ unmuteBeep() }, 650)
+    }
+
+    private fun unmuteBeep() {
+        val list = mutedStreams.toList(); mutedStreams.clear()
+        for (s in list) runCatching { audio.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0) }
+    }
+
+    private val rl = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {
+            // Map roughly -2..10 dB to 0..1 for the UI wave
+            SamState.setRms(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+        }
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() { SamState.setRms(0f) }
+
+        override fun onError(error: Int) {
+            if (!active) return
+            active = false
+            SamState.setRms(0f)
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    networkFailures = 0; listener.onSilence()
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT,
+                SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> {
+                    create(); main.postDelayed({ listener.onSilence() }, 350)
+                }
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
+                    networkFailures++
+                    val delay = (1000L * networkFailures).coerceAtMost(8000L)
+                    main.postDelayed({ listener.onSilence() }, delay)
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> listener.onFatalError(error)
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> listener.onFatalError(error)
+                else -> main.postDelayed({ listener.onSilence() }, 300)
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!active) return
+            active = false
+            networkFailures = 0
+            SamState.setRms(0f)
+            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
+            val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+            if (list.isEmpty()) listener.onSilence() else listener.onSpeechResults(list, conf)
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (p.isNotBlank()) listener.onPartial(p)
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+}
