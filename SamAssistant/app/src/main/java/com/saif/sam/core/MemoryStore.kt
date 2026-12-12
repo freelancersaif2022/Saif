@@ -16,7 +16,8 @@ import java.io.File
 object MemoryStore {
     private lateinit var file: File
     private val lock = Any()
-    private var root = JSONObject()
+    private var root = JSONObject().put("facts", JSONArray()).put("history", JSONArray())
+        .put("learned", JSONObject()).put("aliases", JSONObject()).put("usage", JSONObject())
 
     fun init(ctx: Context) {
         file = File(ctx.filesDir, "sam_memory.json")
@@ -26,6 +27,7 @@ object MemoryStore {
     }
 
     private fun save() {
+        if (!::file.isInitialized) return
         runCatching {
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(root.toString())
@@ -65,8 +67,19 @@ object MemoryStore {
         save()
     }
 
+    /** Exact match first, then a close fuzzy match, so slight rewordings still hit what SAM learned. */
     fun learnedAction(phrase: String): JSONObject? = synchronized(lock) {
-        root.getJSONObject("learned").optJSONObject(normalize(phrase))
+        val learned = root.getJSONObject("learned")
+        val key = normalize(phrase)
+        learned.optJSONObject(key)?.let { return it }
+        if (key.length < 6) return null
+        var best: String? = null; var bestScore = 0.0
+        for (k in learned.keys()) {
+            val d = Translit.levenshtein(key, k)
+            val score = 1.0 - d.toDouble() / maxOf(key.length, k.length)
+            if (score > bestScore) { bestScore = score; best = k }
+        }
+        return if (bestScore >= 0.88) best?.let { learned.optJSONObject(it) } else null
     }
 
     fun learnedCount(): Int = synchronized(lock) { root.getJSONObject("learned").length() }

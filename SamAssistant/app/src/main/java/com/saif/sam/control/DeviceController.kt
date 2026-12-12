@@ -104,6 +104,7 @@ class DeviceController(private val ctx: Context) {
                 Type.FLASH_OFF -> torch(false, lang, mood)
 
                 Type.LOCK -> lock(lang, mood)
+                Type.UNLOCK -> unlock(a.arg, lang, mood)
                 Type.SCREENSHOT -> {
                     val s = a11y() ?: return Outcome(say("need_access"), false)
                     // Wait a moment so SAM's own speech bubble / panel isn't in the shot.
@@ -322,6 +323,27 @@ class DeviceController(private val ctx: Context) {
             return Outcome(Phrases.moody("locked", lang, mood), sleepAfter = true)
         }
         return Outcome(Phrases.moody("need_access", lang, mood), false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun unlock(sentence: String, lang: AppLanguage, mood: Mood): Outcome {
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!km.isKeyguardLocked) return Outcome(Phrases.moody("already_unlocked", lang, mood))
+        val secret = Prefs.unlockSecret.value
+        if (secret.isNotBlank() && !sentence.lowercase().contains(secret.lowercase())) return Outcome(Phrases.moody("unlock_secret", lang, mood), false)
+        val type = Prefs.unlockType.value
+        if (km.isDeviceSecure && !Prefs.unlockConfigured.value) return Outcome(Phrases.moody("unlock_setup", lang, mood), false)
+        val s = a11y() ?: return Outcome(Phrases.moody("need_access", lang, mood), false)
+        runCatching {
+            (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or android.os.PowerManager.ON_AFTER_RELEASE,
+                "sam:unlock"
+            ).acquire(8000)
+        }
+        launch(Intent(ctx, com.saif.sam.ui.UnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        val code = if (km.isDeviceSecure) Prefs.unlockCode() else ""
+        main.postDelayed({ s.unlock(if (km.isDeviceSecure) type else com.saif.sam.core.UnlockType.SWIPE, code) }, 500)
+        return Outcome(Phrases.moody("unlocking", lang, mood))
     }
 
     private fun globalOrNeed(action: Int, lang: AppLanguage, mood: Mood): Outcome {

@@ -26,6 +26,7 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
         fun onSpeechResults(results: List<String>, confidences: FloatArray?)
         fun onPartial(text: String)
         fun onSilence()          // nothing was said (timeout / no match)
+        fun onSpeechBegin() {}   // a human started talking
         fun onFatalError(code: Int)
     }
 
@@ -43,6 +44,9 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
         runCatching { audio.setParameters("noise_suppression=on") }
     }
 
+    /** Words the recognizer should expect (app names + command words) for higher accuracy. */
+    @Volatile var biasing: ArrayList<String> = arrayListOf()
+
     fun start(lang: AppLanguage, longForm: Boolean) {
         main.post {
             if (!SpeechRecognizer.isRecognitionAvailable(context)) { listener.onFatalError(-100); return@post }
@@ -58,8 +62,10 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (longForm) 1400L else 900L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (longForm) 1200L else 800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 600L)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false) // cloud model = most accurate, best noise handling
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                    if (biasing.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, biasing)
                 }
             }
             if (Prefs.silentBeep.value) muteBeep()
@@ -96,8 +102,12 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
         for (s in streams) runCatching {
             if (!audio.isStreamMute(s)) { audio.adjustStreamVolume(s, AudioManager.ADJUST_MUTE, 0); mutedStreams += s }
         }
-        main.postDelayed({ unmuteBeep() }, 650)
+        main.removeCallbacks(unmuteRunnable); main.postDelayed(unmuteRunnable, 650)
     }
+
+    /** Immediately restore any stream muted for the listening beep (call before speaking). */
+    fun forceUnmute() { main.removeCallbacks(unmuteRunnable); unmuteBeep() }
+    private val unmuteRunnable = Runnable { unmuteBeep() }
 
     private fun unmuteBeep() {
         val list = mutedStreams.toList(); mutedStreams.clear()
@@ -106,7 +116,7 @@ class VoiceInput(private val context: Context, private val listener: Listener) {
 
     private val rl = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() { if (active) listener.onSpeechBegin() }
         override fun onRmsChanged(rmsdB: Float) {
             // Map roughly -2..10 dB to 0..1 for the UI wave
             SamState.setRms(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))

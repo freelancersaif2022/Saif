@@ -2,11 +2,10 @@ package com.saif.sam.brain
 
 import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.core.JsonValue
-import com.anthropic.models.beta.AnthropicBeta
-import com.anthropic.models.beta.messages.BetaOutputConfig
-import com.anthropic.models.beta.messages.BetaStopReason
-import com.anthropic.models.beta.messages.MessageCreateParams
+import com.anthropic.models.messages.MessageCreateParams
+import com.anthropic.models.messages.OutputConfig
+import com.anthropic.models.messages.StopReason
+import com.anthropic.models.messages.ThinkingConfigDisabled
 import com.saif.sam.core.AppLanguage
 import com.saif.sam.core.MemoryStore
 import com.saif.sam.core.Mood
@@ -36,7 +35,7 @@ object ClaudeBrain {
         if (client == null || clientKey != key) {
             client = AnthropicOkHttpClient.builder()
                 .apiKey(key)
-                .timeout(Duration.ofSeconds(45))
+                .timeout(Duration.ofSeconds(30))
                 .maxRetries(2)
                 .build()
             clientKey = key
@@ -67,20 +66,23 @@ object ClaudeBrain {
             appendLine()
             appendLine("Respond with ONLY a single JSON object, no other text:")
             appendLine("{\"reply\": \"what you say out loud\", \"mood\": \"NORMAL|HAPPY|EXCITED|SHY|SAD|ANGRY|CARING\", \"action\": null or {\"type\": \"ACTION_NAME\", \"arg\": \"text\", \"arg2\": \"text\", \"num\": number}}")
+            appendLine("Users speak freely: any word order, Hinglish/Banglish, mixed languages (\"on the flashlight\", \"flashlight on koro\", \"torch jalao\" all mean FLASH_ON). Always map the intent to the right action.")
             appendLine("For app names in actions, use the app's real English name (e.g. \"WhatsApp\", \"YouTube\"). For search/play queries keep the user's words. If unsure what they want, ask a short question with action null.")
         }
     }
 
+    /** Claude Haiku 5.5, thinking off + low effort = the quickest spoken replies. */
+    fun buildParams(lang: AppLanguage, mood: Mood): MessageCreateParams.Builder =
+        MessageCreateParams.builder()
+            .model(Prefs.MODEL)
+            .maxTokens(1024L)
+            .system(systemPrompt(lang, mood))
+            .thinking(ThinkingConfigDisabled.builder().build())
+            .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
+
     fun respond(userText: String, lang: AppLanguage, mood: Mood): Reply {
         val c = client()
-        val builder = MessageCreateParams.builder()
-            .model(Prefs.model.value)
-            .maxTokens(2048L)
-            .system(systemPrompt(lang, mood))
-            .outputConfig(BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.LOW).build())
-            // Server-side fallback: if the model declines a request, the API retries on a suitable fallback model.
-            .addBeta(AnthropicBeta.of("server-side-fallback-2026-07-01"))
-            .putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
+        val builder = buildParams(lang, mood)
 
         // Recent conversation (must alternate user/assistant, starting with user).
         var expectUser = true
@@ -91,8 +93,8 @@ object ClaudeBrain {
         if (!expectUser) builder.addAssistantMessage("{\"reply\": \"Okay.\", \"mood\": \"NORMAL\", \"action\": null}")
         builder.addUserMessage(userText)
 
-        val response = c.beta().messages().create(builder.build())
-        if (response.stopReason().orElse(null) == BetaStopReason.REFUSAL) {
+        val response = c.messages().create(builder.build())
+        if (response.stopReason().orElse(null) == StopReason.REFUSAL) {
             return Reply(fallbackDecline(lang), Mood.SHY, null)
         }
         val raw = response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("\n").trim()

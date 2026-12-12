@@ -2,16 +2,25 @@
 
 Kotlin + Jetpack Compose. Say **"Hey Sam"** (or **হেই স্যাম** / **हे सैम**) and talk in **English, Bengali or Hindi**.
 
-**APK:** `release/SAM-v1.0.apk` (Android 8.0+)
+**APK:** `release/SAM-v2.0.apk` (Android 8.0+, installs over v1.0)
 
 ## First-time setup (2 minutes)
 1. Install the APK (allow "Install unknown apps" for your file manager or browser).
 2. Open SAM, go to **Setup**, tap **Grant all basic permissions**, then tap each remaining card:
    - **Accessibility control** (needed for full phone control). On Android 13+, if the toggle is greyed out, go to *App info › ⋮ › Allow restricted settings* and then enable it.
    - Device admin, Modify system settings, Do Not Disturb access, Notification access, Display over other apps, Unrestricted battery.
-3. **Settings › AI brain**: paste your Anthropic API key so SAM can hold real, emotional conversations. Phone commands work without it.
+3. **Settings › AI brain**: paste your Anthropic API key (SAM uses Claude Haiku 5.5, the fastest model). Phone commands work without it.
 4. Tap the **power** button on the Assistant tab. SAM goes to sleep and waits for "Hey Sam".
 5. For the best voices, install Google *Speech Services* and download the Bengali and Hindi voices (Settings › Text-to-speech) plus the offline speech packs in the Google app.
+
+## New in 2.0
+- Light mode by default with a dark mode option; green theme; floating pill navigation
+- **Floating bubble** over every app: tap it and SAM pops up in the centre with the background dimmed
+- **7-second rule**: after "Hey Sam", say your command; if you stay silent for 7 s SAM goes back to sleep
+- **Voice unlock**: "unlock phone" / "ফোন আনলক করো" / "फ़ोन अनलॉक करो" types your saved PIN, pattern or password (encrypted with Android Keystore; optional secret word; never retries)
+- Voice picker with preview for each language (choose the exact girl / boy voice)
+- Louder, balanced speech (media stream + loudness boost + voice volume slider)
+- Better listening: words biased toward your app names, instant wake, best-guess alternatives, any word order or Hinglish/Banglish
 
 ## What it does
 - **Wake word and sleep**: "Hey Sam" wakes it ("Yes Boss, I'm here"). After about 10 s of silence, or when you say "sleep" / "bye" / "ঘুমাও" / "सो जाओ", it goes back to sleep.

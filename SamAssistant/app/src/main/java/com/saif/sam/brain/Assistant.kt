@@ -26,6 +26,7 @@ class Assistant(private val ctx: Context) {
         val mood: Mood,
         val sleepAfter: Boolean = false,
         val silent: Boolean = false,
+        val acted: Boolean = false, // a phone action ran (panel steps aside so you can see the result)
     )
 
     private val device = DeviceController(ctx)
@@ -39,6 +40,14 @@ class Assistant(private val ctx: Context) {
             AppLanguage.HINDI -> AppLanguage.HINDI
             else -> selected
         }
+    }
+
+    /** Of the recognizer's alternatives, prefer one SAM understands as a command or has learned. */
+    fun pickBest(alternatives: List<String>): String {
+        for (alt in alternatives.take(5)) {
+            if (CommandParser.parse(alt) != null || MemoryStore.alias(alt) != null || MemoryStore.learnedAction(alt) != null) return alt
+        }
+        return alternatives.first()
     }
 
     suspend fun handle(rawText: String): Response {
@@ -107,7 +116,7 @@ class Assistant(private val ctx: Context) {
         val outcome = withContext(Dispatchers.Main) { device.execute(a, lang, mood) }
         // Learning: remember how this phrase maps to an action so next time it's instant and offline.
         if (learnedFrom != null && outcome.success) MemoryStore.learn(learnedFrom, a.toJson())
-        return Response(outcome.say, lang, if (outcome.success) mood else Mood.SAD, sleepAfter = outcome.sleepAfter)
+        return Response(outcome.say, lang, if (outcome.success) mood else Mood.SAD, sleepAfter = outcome.sleepAfter, acted = outcome.success)
     }
 
     private fun offlineChat(text: String, lang: AppLanguage, mood: Mood): Response {

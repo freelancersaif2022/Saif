@@ -117,4 +117,31 @@ class BrainTest {
         assertEquals(300, CommandParser.parse("set a timer for 5 minutes")?.num)
         assertEquals("telegram", CommandParser.parse("install telegram from play store")?.arg)
     }
+
+    @Test fun freedomAndUnlock() {
+        // any word order
+        assertEquals(Type.FLASH_ON, t("flashlight on"))
+        assertEquals(Type.FLASH_ON, t("on the flashlight"))
+        assertEquals(Type.FLASH_ON, t("on flashlight"))
+        assertEquals(Type.FLASH_ON, t("torch jalao"))
+        assertEquals(Type.FLASH_OFF, t("torch band karo"))
+        assertEquals(Type.FLASH_OFF, t("flashlight off koro"))
+        assertEquals(Type.VOLUME_UP, t("volume barao"))
+        assertEquals(Type.VOLUME_DOWN, t("awaz kam karo"))
+        assertEquals(Type.OPEN_APP, t("youtube kholo"))
+        assertEquals(Type.OPEN_APP, t("open play store"))
+        assertEquals("play store", CommandParser.parse("open play store")?.arg)
+        assertEquals(Type.OPEN_APP, t("please open the play store for me"))
+        assertEquals(Type.BRIGHTNESS_UP, t("make the screen brighter brightness up"))
+        // unlock in 3 languages, never confused with lock
+        assertEquals(Type.UNLOCK, t("unlock phone"))
+        assertEquals(Type.UNLOCK, t("unlock my phone mango"))
+        assertEquals(Type.UNLOCK, t("ফোন আনলক করো"))
+        assertEquals(Type.UNLOCK, t("লক খোলো"))
+        assertEquals(Type.UNLOCK, t("फ़ोन अनलॉक करो"))
+        assertEquals(Type.UNLOCK, t("लॉक खोलो"))
+        assertEquals(Type.UNLOCK, t("phone lock kholo"))
+        assertEquals(Type.LOCK, t("lock phone"))
+        assertEquals(Type.LOCK, t("ফোন লক করো"))
+    }
 }

@@ -24,7 +24,7 @@ object AppFinder {
         "com.android.chrome" to listOf("chrome", "google chrome", "browser", "ক্রোম", "क्रोम", "ब्राउज़र"),
         "com.google.android.gm" to listOf("gmail", "email", "mail", "জিমেইল", "जीमेल"),
         "com.google.android.apps.maps" to listOf("maps", "google maps", "map", "ম্যাপ", "मैप", "नक्शा"),
-        "com.android.vending" to listOf("play store", "playstore", "google play", "প্লে স্টোর", "प्ले स्टोर"),
+        "com.android.vending" to listOf("play store", "playstore", "google play", "google play store", "play stor", "place store", "plays store", "প্লে স্টোর", "প্লেস্টোর", "प्ले स्टोर", "प्लेस्टोर"),
         "org.telegram.messenger" to listOf("telegram", "টেলিগ্রাম", "टेलीग्राम"),
         "com.spotify.music" to listOf("spotify", "স্পটিফাই", "स्पॉटिफाई"),
         "com.zhiliaoapp.musically" to listOf("tiktok", "tik tok", "টিকটক", "टिकटॉक"),
@@ -79,6 +79,10 @@ object AppFinder {
     }
 
     fun invalidate() { cache = emptyList() }
+
+    /** Words to bias speech recognition toward: installed app names + nicknames. */
+    fun biasWords(ctx: Context): List<String> =
+        (apps(ctx).map { it.label } + known.values.flatten().filter { it.all { c -> c.code < 128 } }).distinct().take(400)
 
     fun isInstalled(ctx: Context, pkg: String): Boolean = apps(ctx).any { it.pkg == pkg }
 

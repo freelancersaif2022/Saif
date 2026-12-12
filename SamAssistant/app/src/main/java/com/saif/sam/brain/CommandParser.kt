@@ -36,10 +36,10 @@ object CommandParser {
     }
 
     // ---- shared vocab ----
-    private val ON = arrayOf("on", "turn on", "switch on", "enable", "start", "activate", "chalu", "jalao", "চালু", "অন", "জ্বালাও", "জ্বালিয়ে", "জালাও", "চালাও", "चालू", "ऑन", "जलाओ", "जला", "शुरू", "स्टार्ट")
-    private val OFF = arrayOf("off", "turn off", "switch off", "disable", "deactivate", "bondho", "bujhao", "বন্ধ", "অফ", "নেভাও", "নিভিয়ে", "নিভাও", "बंद", "ऑफ", "बुझाओ", "बुझा")
-    private val UP = arrayOf("up", "increase", "raise", "louder", "more", "higher", "high", "barao", "badhao", "বাড়াও", "বাড়িয়ে", "বাড়া", "বেশি", "বাড়াও", "बढ़ाओ", "बढ़ा", "बढाओ", "ज्यादा", "ज़्यादा", "तेज", "ऊपर")
-    private val DOWN = arrayOf("down", "decrease", "lower", "reduce", "less", "low", "quieter", "komao", "kam", "কমাও", "কমিয়ে", "কম", "कम", "घटाओ", "धीमा", "धीमी", "नीचे")
+    private val ON = arrayOf("on", "turn on", "switch on", "enable", "start", "activate", "chalu", "jalao", "jala", "jalaw", "jwalao", "on koro", "on karo", "chalu koro", "chalu karo", "চালু", "অন", "জ্বালাও", "জ্বালিয়ে", "জালাও", "চালাও", "चालू", "ऑन", "जलाओ", "जला", "शुरू", "स्टार्ट")
+    private val OFF = arrayOf("off", "turn off", "switch off", "disable", "deactivate", "bondho", "bujhao", "band", "band karo", "bondho koro", "nivao", "nibhao", "off koro", "off karo", "বন্ধ", "অফ", "নেভাও", "নিভিয়ে", "নিভাও", "बंद", "ऑफ", "बुझाओ", "बुझा")
+    private val UP = arrayOf("up", "increase", "raise", "louder", "more", "higher", "high", "barao", "badhao", "bariye", "baraw", "badha", "zyada", "jyada", "beshi", "tez", "বাড়াও", "বাড়িয়ে", "বাড়া", "বেশি", "বাড়াও", "बढ़ाओ", "बढ़ा", "बढाओ", "ज्यादा", "ज़्यादा", "तेज", "ऊपर")
+    private val DOWN = arrayOf("down", "decrease", "lower", "reduce", "less", "low", "quieter", "komao", "kam", "kamao", "komiye", "kom", "dheere", "dhire", "ghatao", "কমাও", "কমিয়ে", "কম", "कम", "घटाओ", "धीमा", "धीमी", "नीचे")
     private val MAX = arrayOf("max", "maximum", "full", "highest", "100", "ফুল", "সর্বোচ্চ", "পুরো", "फुल", "पूरा", "पूरी", "सबसे ज्यादा")
     private val MIN = arrayOf("min", "minimum", "lowest", "সবচেয়ে কম", "सबसे कम")
     private val FILLER = arrayOf(
@@ -55,11 +55,16 @@ object CommandParser {
 
         // ---------- sleep / stop ----------
         if (c.short && c.has("go to sleep", "sleep", "goodbye", "bye", "bye bye", "stop listening", "that's all", "thats all", "good night sam",
-                "ঘুমাও", "ঘুমিয়ে পড়ো", "বিদায়", "বাই", "আর কিছু না", "সো জাও", "सो जाओ", "सो जा", "बाय", "अलविदा", "बस इतना", "बस", "ghumao", "so jao"))
+                "ঘুমাও", "ঘুমিয়ে পড়ো", "বিদায়", "বাই", "আর কিছু না", "সো জাও", "सो जाओ", "सो जा", "बाय", "अलविदा", "बस इतना", "बस", "ghumao", "ghumiye poro", "so jao", "so ja", "alvida"))
             return Action(Type.SLEEP)
         if (c.short && c.has("stop", "shut up", "be quiet", "quiet", "silence", "চুপ", "থামো", "থাম", "চুপ করো", "चुप", "रुको", "चुप हो जाओ", "chup")
             && !c.has("music", "song", "video", "গান", "ভিডিও", "गाना", "वीडियो"))
             return Action(Type.STOP)
+
+        // ---------- unlock (before "lock") ----------
+        if (c.has("unlock", "un lock", "open the lock", "open lock", "আনলক", "আন লক", "লক খোলো", "লক খুলে", "লক খোল", "অনলক",
+                "अनलॉक", "अन लॉक", "लॉक खोलो", "लॉक खोल", "lock kholo", "lock khulo", "lock khol"))
+            return Action(Type.UNLOCK, c.t)
 
         // ---------- memory ----------
         Regex("^(?:please )?remember(?: that)? (.+)$").find(c.t)?.let { return Action(Type.REMEMBER, it.groupValues[1]) }
@@ -85,7 +90,7 @@ object CommandParser {
         }
 
         // ---------- flashlight ----------
-        val torch = c.has("flashlight", "flash light", "torch", "torchlight", "flash", "টর্চ", "ফ্ল্যাশ", "ফ্লাশ", "ফ্ল্যাশলাইট", "টর্চলাইট", "टॉर्च", "टार्च", "फ्लैश", "फ्लैशलाइट") ||
+        val torch = c.has("flashlight", "flash light", "torch", "torchlight", "flash", "torch light", "tourch", "টর্চ", "ফ্ল্যাশ", "ফ্লাশ", "ফ্ল্যাশলাইট", "টর্চলাইট", "टॉर्च", "टार्च", "फ्लैश", "फ्लैशलाइट") ||
             (c.has("light", "লাইট", "बत्ती", "लाइट") && !c.has("brightness", "ব্রাইটনেস", "ब्राइटनेस") && (c.has(*ON) || c.has(*OFF)))
         if (torch) return Action(if (c.has(*OFF)) Type.FLASH_OFF else Type.FLASH_ON)
 
@@ -109,7 +114,7 @@ object CommandParser {
         }
 
         // ---------- volume ----------
-        val volWord = c.has("volume", "sound", "awaz", "awaaz", "আওয়াজ", "ভলিউম", "সাউন্ড", "শব্দ", "आवाज", "आवाज़", "वॉल्यूम", "वॉल्युम", "साउंड", "वॉल्यूम")
+        val volWord = c.has("volume", "sound", "awaz", "awaaz", "awaj", "awaj", "aawaz", "sound", "আওয়াজ", "ভলিউম", "সাউন্ড", "শব্দ", "आवाज", "आवाज़", "वॉल्यूम", "वॉल्युम", "साउंड", "वॉल्यूम")
         if (volWord || (c.short && c.has("louder", "quieter", "mute", "unmute", "মিউট", "म्यूट"))) {
             val n = c.number()
             return when {
@@ -183,7 +188,7 @@ object CommandParser {
         }
 
         // ---------- info ----------
-        if (c.has("what time", "the time", "time is it", "time now", "current time", "কটা বাজে", "কয়টা বাজে", "কত বাজে", "সময় কত", "টাইম কত", "कितने बजे", "टाइम क्या", "समय क्या", "क्या टाइम", "kota baje", "kitne baje")
+        if (c.has("what time", "the time", "time is it", "time now", "current time", "কটা বাজে", "কয়টা বাজে", "কত বাজে", "সময় কত", "টাইম কত", "कितने बजे", "टाइम क्या", "समय क्या", "क्या टाइम", "kota baje", "koyta baje", "kitne baje", "time koto", "time kya")
             || (c.short && c.has("time", "সময়", "টাইম", "टाइम", "समय")))
             return Action(Type.TIME)
         if (c.has("what's the date", "what is the date", "today's date", "what day is it", "which day", "date today", "আজ কত তারিখ", "তারিখ", "আজ কী বার", "আজ কি বার", "তারিখ কত", "आज कौन सा दिन", "तारीख", "आज क्या तारीख", "डेट"))
@@ -208,7 +213,7 @@ object CommandParser {
         val searchWords = arrayOf("search", "find", "look for", "khojo", "khujo", "সার্চ", "খোঁজো", "খুঁজে", "খোজো", "सर्च", "खोजो", "ढूंढो", "ढूँढो")
         if (c.has(*ytWords)) {
             val q = c.strip(*ytWords, *playWords, *searchWords, "on", "in", "at", "open", "and", "then", "for", "video", "videos",
-                "e", "te", "er", "pe", "par", "mein", "me", "এ", "তে", "এর", "পর", "খুলে", "খোলো", "ভিডিও", "পে", "पर", "में", "खोलो", "खोल के", "वीडियो", *FILLER)
+                "e", "te", "er", "pe", "par", "mein", "me", "kholo", "khol", "khulo", "khule", "open koro", "open karo", "এ", "তে", "এর", "পর", "খুলে", "খোলো", "খোল", "ভিডিও", "পে", "पर", "में", "खोलो", "खोल के", "वीडियो", *FILLER)
             return when {
                 q.isBlank() -> Action(Type.OPEN_APP, "YouTube")
                 c.has(*searchWords) && !c.has(*playWords) -> Action(Type.YOUTUBE_SEARCH, q)
@@ -263,7 +268,8 @@ object CommandParser {
         if (c.short && c.has("camera", "ক্যামেরা", "कैमरा")) return Action(Type.CAMERA)
 
         // ---------- generic "play X" ----------
-        if (c.has(*playWords)) {
+        val mentionsStore = c.has("play store", "playstore", "google play", "প্লে স্টোর", "প্লেস্টোর", "प्ले स्टोर", "प्लेस्टोर")
+        if (c.has(*playWords) && !mentionsStore) {
             val q = c.strip(*playWords, "song", "music", "video", "গান", "গানটা", "ভিডিও", "गाना", "गाने", "वीडियो", "some", "কিছু", "कुछ", *FILLER)
             if (q.isNotBlank()) return Action(Type.YOUTUBE_PLAY, q)
         }
@@ -273,7 +279,7 @@ object CommandParser {
             return Action(Type.CLOSE_APP)
 
         // ---------- open app / settings ----------
-        val openWords = arrayOf("open", "launch", "start", "run", "go to", "kholo", "khol", "খোলো", "খোল", "খুলো", "খুলে দাও", "ওপেন", "চালু করো", "লঞ্চ", "खोलो", "खोल", "ओपन", "शुरू करो", "चालू करो", "लॉन्च")
+        val openWords = arrayOf("open", "launch", "start", "run", "go to", "kholo", "khol", "khulo", "khule dao", "open koro", "open karo", "খোলো", "খোল", "খুলো", "খুলে দাও", "ওপেন", "চালু করো", "লঞ্চ", "खोलो", "खोल", "ओपन", "शुरू करो", "चालू करो", "लॉन्च")
         if (c.has(*openWords)) {
             val app = c.strip(*openWords, "my", "আমার", "मेरा", "मेरी", *FILLER)
             if (app.isNotBlank()) {

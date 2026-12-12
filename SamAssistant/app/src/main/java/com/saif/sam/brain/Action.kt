@@ -23,7 +23,7 @@ data class Action(val type: Type, val arg: String = "", val arg2: String = "", v
         BRIGHTNESS_UP("brightness up"), BRIGHTNESS_DOWN("brightness down"),
         BRIGHTNESS_SET("set brightness; num=0..100"), BRIGHTNESS_AUTO("auto brightness"),
         FLASH_ON("flashlight on"), FLASH_OFF("flashlight off"),
-        LOCK("lock the phone screen"), SCREENSHOT("take a screenshot"),
+        LOCK("lock the phone screen"), UNLOCK("unlock the phone with the saved PIN/pattern/password; arg=the user's full sentence"), SCREENSHOT("take a screenshot"),
         HOME("go to home screen"), BACK("go back"), RECENTS("show recent apps"),
         NOTIFICATIONS("open notification shade"), QUICK_SETTINGS("open quick settings"), POWER_MENU("show power menu"),
         READ_NOTIFICATIONS("read out the latest notifications"),

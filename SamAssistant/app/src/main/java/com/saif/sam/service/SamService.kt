@@ -26,6 +26,7 @@ import com.saif.sam.R
 import com.saif.sam.SamApp
 import com.saif.sam.brain.Assistant
 import com.saif.sam.brain.WakeWord
+import com.saif.sam.control.AppFinder
 import com.saif.sam.core.AppLanguage
 import com.saif.sam.core.AssistantStatus
 import com.saif.sam.core.ChatLine
@@ -41,11 +42,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Always-on foreground service:  SLEEP (waiting for "Hey Sam")  ->  ACTIVE conversation  ->  back to SLEEP after silence.
+ * Always-on foreground service.
+ *   SLEEP  - quietly waiting for "Hey Sam" / "হেই স্যাম" / "हे सैम"
+ *   ACTIVE - listening for your command; if you say nothing for 7 seconds SAM goes back to sleep
+ *   BUSY   - thinking / speaking / doing
  */
 class SamService : Service(), VoiceInput.Listener {
 
@@ -57,12 +63,14 @@ class SamService : Service(), VoiceInput.Listener {
     private lateinit var output: VoiceOutput
     private lateinit var assistant: Assistant
     private lateinit var audio: AudioManager
+    private lateinit var overlay: OverlayManager
     private var wakeLock: PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequest? = null
 
     @Volatile private var mode = Mode.SLEEP
-    private var silenceCount = 0
     private var started = false
+    private var activeDeadline = 0L
+    private var speechStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,13 +79,34 @@ class SamService : Service(), VoiceInput.Listener {
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         input = VoiceInput(this, this)
         assistant = Assistant(this)
+        overlay = OverlayManager(this, onBubbleTap = { main.post { wake("") } }, onPanelClose = { main.post { goToSleep() } })
         output = VoiceOutput(this) { main.post { if (started && mode == Mode.SLEEP) listenForWake() } }
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sam:listening").apply { setReferenceCounted(false) }
 
-        // Voice / language changes from the UI take effect immediately.
-        scope.launch { Prefs.gender.drop(1).collect { output.clearVoiceCache() } }
         scope.launch { Prefs.language.drop(1).collect { if (mode == Mode.SLEEP) restartListening() } }
+        // Bubble shows over other apps (hidden while SAM's own app is open).
+        scope.launch {
+            combine(Prefs.bubble, SamState.appForeground) { on, fg -> on && !fg }.collect { show ->
+                if (started && show) overlay.showBubble() else overlay.hideBubble()
+            }
+        }
+        scope.launch { SamState.appForeground.collect { fg -> if (fg) overlay.hidePanel() } }
+        refreshBiasing()
+    }
+
+    /** Teach the recognizer the words you're likely to say: app names + SAM's command vocabulary. */
+    private fun refreshBiasing() {
+        scope.launch {
+            val words = withContext(Dispatchers.Default) {
+                runCatching { AppFinder.biasWords(this@SamService) }.getOrDefault(emptyList()) + listOf(
+                    "Hey Sam", "Sam", "open", "play", "YouTube", "Play Store", "WhatsApp", "flashlight", "torch", "volume",
+                    "brightness", "silent", "vibrate", "general", "lock", "unlock", "screenshot", "next", "pause", "call",
+                    "message", "alarm", "timer", "battery", "Wi-Fi", "Bluetooth", "install", "uninstall", "search", "go home", "go back"
+                )
+            }
+            input.biasing = ArrayList(words.distinct().take(500))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -90,16 +119,18 @@ class SamService : Service(), VoiceInput.Listener {
             try {
                 ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(AssistantStatus.SLEEPING), type)
             } catch (e: Exception) {
-                stopSelf(); return START_NOT_STICKY
+                started = false; stopSelf(); return START_NOT_STICKY
             }
             wakeLock?.acquire()
             Prefs.serviceEnabled = true
             SamState.setRunning(true)
             scope.launch { SamState.status.collect { updateNotification(it) } }
+            if (Prefs.bubble.value && !SamState.appForeground.value) overlay.showBubble()
             if (output.ready) listenForWake()
         }
         when (intent?.action) {
-            ACTION_WAKE -> main.postDelayed({ wake("") }, 150)
+            ACTION_WAKE -> main.postDelayed({ wake("") }, 120)
+            ACTION_SLEEP -> main.post { goToSleep() }
             ACTION_TEXT -> intent.getStringExtra(EXTRA_TEXT)?.let { t -> main.post { input.stop(); output.stop(); process(t) } }
             ACTION_STOP -> { Prefs.serviceEnabled = false; stopSelf() }
         }
@@ -108,67 +139,78 @@ class SamService : Service(), VoiceInput.Listener {
 
     override fun onDestroy() {
         started = false
+        main.removeCallbacksAndMessages(null)
         input.destroy()
         output.shutdown()
+        overlay.destroy()
         abandonFocus()
         runCatching { wakeLock?.release() }
         scope.cancel()
-        main.removeCallbacksAndMessages(null)
         SamState.setRunning(false)
         super.onDestroy()
     }
 
     // ---------------- state machine ----------------
 
+    private val activeTimeout = Runnable {
+        // 7 seconds passed and you didn't start speaking -> sleep.
+        if (mode == Mode.ACTIVE && !speechStarted) goToSleep()
+    }
+
     private fun restartListening() {
         input.stop()
-        main.postDelayed({ if (mode == Mode.SLEEP) listenForWake() else if (mode == Mode.ACTIVE) listenForCommand() }, 250)
+        main.postDelayed({ if (mode == Mode.SLEEP) listenForWake() else if (mode == Mode.ACTIVE) listenForCommand(resetTimer = false) }, 200)
     }
 
     private fun listenForWake() {
         if (!started) return
         mode = Mode.SLEEP
+        main.removeCallbacks(activeTimeout)
+        main.removeCallbacks(partialWake)
         SamState.setStatus(AssistantStatus.SLEEPING)
         SamState.setPartial("")
+        overlay.hidePanel()
         input.start(Prefs.language.value, longForm = false)
     }
 
-    private fun listenForCommand() {
+    private fun listenForCommand(resetTimer: Boolean = true) {
         if (!started) return
         mode = Mode.ACTIVE
+        speechStarted = false
+        if (resetTimer) activeDeadline = System.currentTimeMillis() + LISTEN_WINDOW_MS
+        main.removeCallbacks(activeTimeout)
+        main.postDelayed(activeTimeout, (activeDeadline - System.currentTimeMillis()).coerceAtLeast(500))
         SamState.setStatus(AssistantStatus.LISTENING)
         input.start(Prefs.language.value, longForm = true)
     }
 
     private fun wake(remainder: String) {
         if (!started) return
+        main.removeCallbacks(partialWake)
         input.stop(); output.stop()
-        silenceCount = 0
         mode = Mode.BUSY
         vibrate()
+        if (!SamState.appForeground.value) overlay.showPanel()
         if (remainder.isNotBlank()) { process(remainder); return }
         SamState.setStatus(AssistantStatus.WAKING)
+        SamState.setPartial("")
         val lang = Prefs.language.value
         val key = if (Prefs.gender.value == VoiceGender.MALE) "wake_m" else "wake"
         val mood = SamState.mood.value.takeIf { it != Mood.ANGRY } ?: Mood.NORMAL
         val text = Phrases.get(key, lang)
-        SamState.addLine(ChatLine(false, text, mood))
+        SamState.setLastReply(text)
         speak(text, lang, mood) { listenForCommand() }
     }
 
-    private fun goToSleep(sayBye: Boolean) {
-        mode = Mode.BUSY
-        silenceCount = 0
-        if (sayBye) {
-            val lang = Prefs.language.value
-            val text = Phrases.get("sleep", lang)
-            SamState.addLine(ChatLine(false, text, Mood.NORMAL))
-            speak(text, lang, Mood.NORMAL) { listenForWake() }
-        } else listenForWake()
+    private fun goToSleep() {
+        if (!started) return
+        input.stop(); output.stop()
+        listenForWake()
     }
 
     private fun process(text: String) {
         mode = Mode.BUSY
+        main.removeCallbacks(activeTimeout)
         SamState.setPartial("")
         SamState.addLine(ChatLine(true, text))
         SamState.setStatus(AssistantStatus.THINKING)
@@ -178,33 +220,43 @@ class SamService : Service(), VoiceInput.Listener {
             }
             SamState.setMood(r.mood)
             if (r.silent || r.text.isBlank()) {
-                if (r.sleepAfter) listenForWake() else listenForCommand()
+                if (r.sleepAfter) goToSleep() else listenForCommand()
                 return@launch
             }
             SamState.addLine(ChatLine(false, r.text, r.mood))
             speak(r.text, r.lang, r.mood) {
-                if (r.sleepAfter) listenForWake() else { silenceCount = 0; listenForCommand() }
+                if (r.acted) overlay.hidePanel() // step aside so you can see what SAM opened
+                if (r.sleepAfter) goToSleep() else listenForCommand()
             }
         }
     }
 
     private fun speak(text: String, lang: AppLanguage, mood: Mood, then: () -> Unit) {
         SamState.setStatus(AssistantStatus.SPEAKING)
+        input.forceUnmute()
         requestFocus()
         output.speak(text, lang, mood) {
             main.post {
                 abandonFocus()
-                // Small gap so the recognizer doesn't catch the tail of SAM's own voice.
-                main.postDelayed({ if (started) then() }, 250)
+                // Short gap so the recognizer doesn't catch the tail of SAM's own voice.
+                main.postDelayed({ if (started) then() }, 200)
             }
         }
     }
 
     // ---------------- recognizer callbacks ----------------
 
+    private var pendingWakeRest: String? = null
+    private val partialWake = Runnable {
+        val rest = pendingWakeRest ?: return@Runnable
+        // You said "Hey Sam" and paused: wake immediately without waiting for the recognizer to finish.
+        if (mode == Mode.SLEEP && rest.isBlank()) wake("")
+    }
+
     override fun onSpeechResults(results: List<String>, confidences: FloatArray?) {
         when (mode) {
             Mode.SLEEP -> {
+                main.removeCallbacks(partialWake)
                 for (alt in results) {
                     val rest = WakeWord.detect(alt)
                     if (rest != null) { wake(rest); return }
@@ -212,14 +264,16 @@ class SamService : Service(), VoiceInput.Listener {
                 listenForWake()
             }
             Mode.ACTIVE -> {
-                silenceCount = 0
-                // Reject pure-noise hits: very short, low-confidence fragments.
-                val best = results.first()
+                main.removeCallbacks(activeTimeout)
+                val best = assistant.pickBest(results)
                 val conf = confidences?.firstOrNull() ?: 1f
-                if (best.trim().length <= 1 || (conf in 0.0001f..0.15f && best.split(" ").size <= 1)) { listenForCommand(); return }
-                // Saying "Hey Sam" again mid-conversation just continues.
+                // Reject noise blips: one-word, very-low-confidence fragments.
+                if (best.trim().length <= 1 || (conf in 0.0001f..0.12f && best.trim().split(" ").size <= 1)) {
+                    if (System.currentTimeMillis() < activeDeadline) listenForCommand(resetTimer = false) else goToSleep()
+                    return
+                }
                 val rest = WakeWord.detect(best)
-                val cmd = if (rest != null) rest else best
+                val cmd = rest ?: best
                 if (cmd.isBlank()) { wake(""); return }
                 process(cmd)
             }
@@ -228,16 +282,25 @@ class SamService : Service(), VoiceInput.Listener {
     }
 
     override fun onPartial(text: String) {
-        if (mode == Mode.ACTIVE) SamState.setPartial(text)
+        when (mode) {
+            Mode.ACTIVE -> SamState.setPartial(text)
+            Mode.SLEEP -> {
+                val rest = WakeWord.detect(text)
+                main.removeCallbacks(partialWake)
+                if (rest != null) { pendingWakeRest = rest; main.postDelayed(partialWake, 650) }
+            }
+            Mode.BUSY -> Unit
+        }
+    }
+
+    override fun onSpeechBegin() {
+        if (mode == Mode.ACTIVE) { speechStarted = true; main.removeCallbacks(activeTimeout) }
     }
 
     override fun onSilence() {
         when (mode) {
             Mode.SLEEP -> listenForWake()
-            Mode.ACTIVE -> {
-                silenceCount++
-                if (silenceCount >= 2) goToSleep(sayBye = false) else listenForCommand()
-            }
+            Mode.ACTIVE -> if (System.currentTimeMillis() < activeDeadline) listenForCommand(resetTimer = false) else goToSleep()
             Mode.BUSY -> Unit
         }
     }
@@ -245,15 +308,14 @@ class SamService : Service(), VoiceInput.Listener {
     override fun onFatalError(code: Int) {
         if (code == android.speech.SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
             code == android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
-            // Fall back to English listening if the language pack is missing.
             if (Prefs.language.value != AppLanguage.ENGLISH) {
-                SamState.addLine(ChatLine(false, "${Prefs.language.value.displayName} speech pack isn't available on this phone. Install it in Google app > Settings > Voice > Offline speech recognition. Listening in English for now.", Mood.SAD))
+                SamState.addLine(ChatLine(false, "${Prefs.language.value.displayName} speech pack isn't available. Install it in Google app › Settings › Voice › Offline speech recognition. Listening in English for now.", Mood.SAD))
                 Prefs.setLanguage(AppLanguage.ENGLISH)
             }
-            main.postDelayed({ if (mode == Mode.ACTIVE) listenForCommand() else listenForWake() }, 500)
+            main.postDelayed({ if (mode == Mode.ACTIVE) listenForCommand(false) else listenForWake() }, 500)
             return
         }
-        SamState.addLine(ChatLine(false, "Speech recognition isn't available (code $code). Please install/enable the Google app.", Mood.SAD))
+        SamState.addLine(ChatLine(false, "Speech recognition isn't available (code $code). Please install / enable the Google app.", Mood.SAD))
         stopSelf()
     }
 
@@ -261,7 +323,7 @@ class SamService : Service(), VoiceInput.Listener {
 
     private fun requestFocus() {
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .build()
         focusRequest = req
         runCatching { audio.requestAudioFocus(req) }
@@ -276,7 +338,7 @@ class SamService : Service(), VoiceInput.Listener {
         runCatching {
             val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
             else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)
-            v.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
+            v.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
         }
     }
 
@@ -309,7 +371,9 @@ class SamService : Service(), VoiceInput.Listener {
 
     companion object {
         const val NOTIF_ID = 7
+        const val LISTEN_WINDOW_MS = 7_000L
         const val ACTION_WAKE = "com.saif.sam.WAKE"
+        const val ACTION_SLEEP = "com.saif.sam.SLEEP"
         const val ACTION_STOP = "com.saif.sam.STOP"
         const val ACTION_TEXT = "com.saif.sam.TEXT"
         const val EXTRA_TEXT = "text"

@@ -2,12 +2,16 @@ package com.saif.sam.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,12 +26,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Accessibility
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Assistant
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.SettingsSuggest
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -38,16 +52,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.saif.sam.service.SamService
 
+private fun iconFor(id: String): ImageVector = when (id) {
+    "mic" -> Icons.Rounded.Mic
+    "notif" -> Icons.Rounded.Notifications
+    "phone" -> Icons.Rounded.Call
+    "bt" -> Icons.Rounded.Bluetooth
+    "camera" -> Icons.Rounded.PhotoCamera
+    "a11y" -> Icons.Rounded.Accessibility
+    "admin" -> Icons.Rounded.AdminPanelSettings
+    "write" -> Icons.Rounded.SettingsSuggest
+    "dnd" -> Icons.Rounded.DoNotDisturbOn
+    "nl" -> Icons.Rounded.NotificationsActive
+    "overlay" -> Icons.Rounded.Layers
+    "battery" -> Icons.Rounded.BatteryChargingFull
+    else -> Icons.Rounded.Assistant
+}
+
 @Composable
 fun SetupScreen(activity: MainActivity) {
     val ctx = LocalContext.current
+    val p = LocalSam.current
     val tick by activity.resumeTick.collectAsState()
     var localTick by remember { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -57,68 +93,99 @@ fun SetupScreen(activity: MainActivity) {
     val items = remember(tick, localTick) { PermissionCenter.items() }
     val states = remember(tick, localTick) { items.map { it.granted(ctx) } }
     val done = states.count { it }
+    val progress by animateFloatAsState(done / items.size.toFloat(), tween(600), label = "prog")
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(12.dp))
-        Text("Full phone control", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        Text("Give SAM these permissions once. Everything stays on your phone.", color = SamColors.TextDim, fontSize = 14.sp)
-        Spacer(Modifier.height(14.dp))
-        LinearProgressIndicator(
-            progress = { done / items.size.toFloat() }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-            color = SamColors.Good, trackColor = SamColors.SurfaceHi,
-        )
-        Text("$done of ${items.size} granted", color = SamColors.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = { launcher.launch(PermissionCenter.allRuntime()) },
-            modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = SamColors.Accent)
-        ) { Text("Grant all basic permissions", fontWeight = FontWeight.SemiBold) }
-        Spacer(Modifier.height(12.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-            items(items.indices.toList()) { i ->
-                val item = items[i]; val ok = states[i]
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(SamColors.Surface)
-                        .border(1.dp, if (ok) SamColors.Good.copy(alpha = 0.35f) else SamColors.Stroke, RoundedCornerShape(18.dp))
-                        .clickable(enabled = !ok) {
-                            if (item.kind == PermissionCenter.Kind.RUNTIME) launcher.launch(item.runtime.toTypedArray())
-                            else item.open(ctx)?.let { intent ->
-                                runCatching { ctx.startActivity(intent) }.onFailure { runCatching { ctx.startActivity(PermissionCenter.appDetails(ctx)) } }
-                            }
-                        }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
-                        tint = if (ok) SamColors.Good else if (item.required) SamColors.Warn else SamColors.TextDim,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            if (item.required && !ok) {
-                                Spacer(Modifier.width(8.dp))
-                                Box(Modifier.clip(CircleShape).background(SamColors.Warn.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                                    Text("Needed", color = SamColors.Warn, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Text(item.why, color = SamColors.TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+    LazyColumn(
+        Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            // ---------- hero ----------
+            Row(
+                Modifier.fillMaxWidth().shadow(20.dp, RoundedCornerShape(28.dp), ambientColor = p.accent, spotColor = p.accent)
+                    .clip(RoundedCornerShape(28.dp)).background(p.deepBrush).padding(22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Full phone control", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Grant these once. Everything stays on your phone.", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawArc(Color.White.copy(alpha = 0.15f), 0f, 360f, false, style = Stroke(9f))
+                        drawArc(Brush.sweepGradient(listOf(Color(0xFF5CFFCB), Color(0xFF1EE38C), Color(0xFF5CFFCB))), -90f, 360f * progress, false, style = Stroke(9f, cap = StrokeCap.Round))
                     }
-                    if (!ok) Text("Allow", color = SamColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("$done/${items.size}", color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                        Text("done", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                    }
                 }
             }
-            item {
+        }
+        item {
+            Box(
+                Modifier.fillMaxWidth().height(54.dp)
+                    .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = p.accent, spotColor = p.accent)
+                    .clip(RoundedCornerShape(18.dp)).background(p.accentBrush)
+                    .clickable { launcher.launch(PermissionCenter.allRuntime()) },
+                contentAlignment = Alignment.Center
+            ) { Text("Grant all basic permissions", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        }
+        items(items.indices.toList()) { i ->
+            val item = items[i]; val ok = states[i]
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(p.surface)
+                    .border(1.dp, if (ok) p.good.copy(alpha = 0.35f) else p.stroke, RoundedCornerShape(22.dp))
+                    .clickable(enabled = !ok) {
+                        if (item.kind == PermissionCenter.Kind.RUNTIME) launcher.launch(item.runtime.toTypedArray())
+                        else item.open(ctx)?.let { intent ->
+                            runCatching { ctx.startActivity(intent) }.onFailure { runCatching { ctx.startActivity(PermissionCenter.appDetails(ctx)) } }
+                        }
+                    }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
+                        .background(if (ok) p.good.copy(alpha = 0.14f) else p.surfaceHi),
+                    contentAlignment = Alignment.Center
+                ) { Icon(iconFor(item.id), null, tint = if (ok) p.good else p.accentDeep.takeIf { !p.isDark } ?: p.accent, modifier = Modifier.size(24.dp)) }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, color = p.text, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                    if (item.required && !ok) { Spacer(Modifier.height(4.dp)); Chip("REQUIRED", p.warn) }
+                    Spacer(Modifier.height(3.dp))
+                    Text(item.why, color = p.textDim, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                if (ok) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(p.good), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                } else {
+                    Box(Modifier.clip(RoundedCornerShape(50)).background(p.accentBrush).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("Allow", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.surfaceHi)
+                    .clickable { runCatching { ctx.startActivity(PermissionCenter.appDetails(ctx)) } }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Verified, null, tint = p.accent)
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    "Tip: on Xiaomi / Oppo / Vivo / Realme / Samsung also enable Autostart and set Battery to “No restrictions” for SAM in App info, so it keeps listening when the screen is off.",
-                    color = SamColors.TextDim, fontSize = 12.sp, lineHeight = 17.sp,
-                    modifier = Modifier.padding(vertical = 12.dp).clickable { runCatching { ctx.startActivity(PermissionCenter.appDetails(ctx)) } }
+                    "Xiaomi / Oppo / Vivo / Realme / Samsung: also enable Autostart and set Battery to “No restrictions” in App info so SAM keeps listening with the screen off.",
+                    color = p.textDim, fontSize = 12.sp, lineHeight = 17.sp
                 )
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

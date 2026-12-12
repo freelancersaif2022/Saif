@@ -80,6 +80,14 @@ object Phrases {
         "torch_on" to L(listOf("Flashlight on.", "Torch is on."), listOf("টর্চ জ্বালিয়ে দিলাম।"), listOf("टॉर्च जला दी।")),
         "torch_off" to L(listOf("Flashlight off."), listOf("টর্চ বন্ধ করে দিলাম।"), listOf("टॉर्च बंद कर दी।")),
         "locked" to L(listOf("Locking the phone."), listOf("ফোন লক করছি।"), listOf("फ़ोन लॉक कर रही हूँ।")),
+        "unlocking" to L(listOf("Unlocking your phone.", "Okay, unlocking."), listOf("ফোন আনলক করছি।"), listOf("फ़ोन अनलॉक कर रही हूँ।")),
+        "already_unlocked" to L(listOf("Your phone is already unlocked."), listOf("ফোন তো খোলাই আছে।"), listOf("फ़ोन तो पहले से अनलॉक है।")),
+        "unlock_setup" to L(
+            listOf("Please set up phone unlock in SAM's Settings first."),
+            listOf("আগে SAM এর সেটিংসে ফোন আনলক সেট করো।"),
+            listOf("पहले SAM की सेटिंग में फ़ोन अनलॉक सेट करें।"),
+        ),
+        "unlock_secret" to L(listOf("Say the secret word with it to unlock."), listOf("আনলক করতে গোপন শব্দটা বলো।"), listOf("अनलॉक करने के लिए सीक्रेट शब्द बोलिए।")),
         "screenshot" to L(listOf("Screenshot taken."), listOf("স্ক্রিনশট নিলাম।"), listOf("स्क्रीनशॉट ले लिया।")),
         "need_access" to L(
             listOf("Please turn on SAM in Accessibility settings first, then I can do that."),

@@ -38,6 +38,18 @@ object SamState {
     private val _chat = MutableStateFlow<List<ChatLine>>(emptyList())
     val chat: StateFlow<List<ChatLine>> = _chat
 
+    /** Your last spoken command: stays on screen until the next one. */
+    private val _lastCommand = MutableStateFlow("")
+    val lastCommand: StateFlow<String> = _lastCommand
+    private val _lastReply = MutableStateFlow("")
+    val lastReply: StateFlow<String> = _lastReply
+    private val _appForeground = MutableStateFlow(false)
+    val appForeground: StateFlow<Boolean> = _appForeground
+    fun setAppForeground(v: Boolean) { _appForeground.value = v }
+
+    fun setLastCommand(t: String) { _lastCommand.value = t }
+    fun setLastReply(t: String) { _lastReply.value = t }
+
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
 
@@ -48,6 +60,7 @@ object SamState {
     fun setRunning(r: Boolean) { _running.value = r; if (!r) _status.value = AssistantStatus.OFF }
 
     fun addLine(line: ChatLine) {
+        if (line.fromUser) _lastCommand.value = line.text else _lastReply.value = line.text
         _chat.update { (it + line).takeLast(80) }
     }
 
