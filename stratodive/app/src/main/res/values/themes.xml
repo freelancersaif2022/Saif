@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Stratodive" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/space</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <color name="space">#FF050816</color>
+</resources>
